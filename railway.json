@@ -1,0 +1,12 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "buildCommand": "pnpm run build:backend"
+  },
+  "deploy": {
+    "startCommand": "pnpm run start:backend",
+    "healthcheckPath": "/_health",
+    "healthcheckTimeout": 300,
+    "restartPolicyType": "ON_FAILURE"
+  }
+}

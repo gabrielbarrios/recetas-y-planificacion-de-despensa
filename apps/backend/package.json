@@ -4,7 +4,7 @@
   "private": true,
   "description": "Despensa API (Strapi 5)",
   "scripts": {
-    "build": "strapi build",
+    "build": "pnpm --filter \"@despensa/backend^...\" run build && strapi build",
     "console": "strapi console",
     "dev": "strapi develop",
     "develop": "strapi develop",
