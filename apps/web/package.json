@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build && node scripts/generate-sw.mjs",
+    "build": "pnpm --filter \"@despensa/web^...\" run build && next build && node scripts/generate-sw.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
