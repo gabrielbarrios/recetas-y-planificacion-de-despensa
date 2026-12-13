@@ -1,0 +1,61 @@
+{
+  "kind": "collectionType",
+  "collectionName": "stores",
+  "info": {
+    "singularName": "store",
+    "pluralName": "stores",
+    "displayName": "Store",
+    "description": "Store of a user (synced resource). Only reachable through custom routes."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "uid": {
+      "type": "string",
+      "required": true,
+      "maxLength": 36
+    },
+    "owner": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "useJoinTable": false,
+      "private": true
+    },
+    "version": {
+      "type": "integer",
+      "required": true,
+      "default": 1,
+      "min": 1
+    },
+    "changeSeq": {
+      "type": "biginteger",
+      "required": true
+    },
+    "lastOpId": {
+      "type": "string",
+      "maxLength": 36,
+      "private": true
+    },
+    "deletedAt": {
+      "type": "datetime"
+    },
+    "name": {
+      "type": "string",
+      "required": true,
+      "maxLength": 60
+    },
+    "nameNormalized": {
+      "type": "string",
+      "required": true,
+      "maxLength": 60,
+      "private": true
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 200
+    }
+  }
+}

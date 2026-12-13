@@ -1,0 +1,31 @@
+{
+  "name": "despensa",
+  "private": true,
+  "packageManager": "pnpm@11.1.2",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "services:up": "docker compose up -d",
+    "services:down": "docker compose down",
+    "build:packages": "pnpm --filter \"./packages/*\" run build",
+    "dev:packages": "pnpm --parallel --filter \"./packages/*\" run dev",
+    "dev:backend": "pnpm --filter @despensa/backend run dev",
+    "dev:web": "pnpm --filter @despensa/web run dev",
+    "build": "pnpm run build:packages && pnpm --filter \"./apps/*\" run build",
+    "typecheck": "pnpm -r run typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "pnpm -r run test",
+    "test:api": "pnpm --filter @despensa/tests run test:api",
+    "test:e2e": "pnpm --filter @despensa/tests run test:e2e"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "eslint": "^10.16.0",
+    "prettier": "^3.10.2",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.75.0"
+  }
+}

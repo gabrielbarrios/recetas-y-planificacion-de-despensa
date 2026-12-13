@@ -1,0 +1,43 @@
+{
+  "collectionName": "components_recipe_ingredients",
+  "info": {
+    "displayName": "Recipe ingredient",
+    "description": "One ingredient line of a recipe, in order."
+  },
+  "options": {},
+  "attributes": {
+    "ingredient": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::ingredient.ingredient",
+      "useJoinTable": false
+    },
+    "quantityNum": {
+      "type": "integer",
+      "required": true,
+      "min": 1
+    },
+    "quantityDen": {
+      "type": "integer",
+      "required": true,
+      "min": 1
+    },
+    "quantityText": {
+      "type": "string",
+      "required": true,
+      "maxLength": 20
+    },
+    "unit": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::measurement-unit.measurement-unit",
+      "useJoinTable": false
+    },
+    "store": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::store.store",
+      "useJoinTable": false
+    }
+  }
+}

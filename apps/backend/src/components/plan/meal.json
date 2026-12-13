@@ -1,0 +1,34 @@
+{
+  "collectionName": "components_plan_meals",
+  "info": {
+    "displayName": "Plan meal",
+    "description": "One slot of a pantry plan: a day and a meal type, with or without a recipe."
+  },
+  "options": {},
+  "attributes": {
+    "date": {
+      "type": "date",
+      "required": true
+    },
+    "mealType": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::meal-type.meal-type",
+      "useJoinTable": false
+    },
+    "recipe": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::recipe.recipe",
+      "useJoinTable": false
+    },
+    "recipeUid": {
+      "type": "string",
+      "maxLength": 36
+    },
+    "recipeName": {
+      "type": "string",
+      "maxLength": 120
+    }
+  }
+}

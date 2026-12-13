@@ -1,0 +1,125 @@
+/*
+ * Print style sheet of the shopping list (DESIGN_SYSTEM §6.5). The printable
+ * list is a block of its own, hidden on screen; when the page is printed it
+ * is the only thing left: black on white, two columns, an empty box in front
+ * of every product.
+ */
+@media print {
+  @page {
+    size: auto;
+    margin: 15mm;
+  }
+
+  /* Everything that neither holds the printable list nor is part of it goes away. */
+  body:has([data-shopping-print])
+    *:not(:has([data-shopping-print])):not([data-shopping-print]):not([data-shopping-print] *) {
+    display: none !important;
+  }
+
+  /* What holds it stops adding room, frames or colors of its own. */
+  html:has([data-shopping-print]),
+  body:has([data-shopping-print]),
+  body *:has([data-shopping-print]) {
+    display: block !important;
+    position: static !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  [data-shopping-print] {
+    display: block !important;
+    color: #000;
+    background: #fff;
+    font-family: var(--font-sans);
+    font-size: 11pt;
+    line-height: 16pt;
+  }
+
+  .shopping-print__title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 18pt;
+    font-weight: 600;
+    line-height: 22pt;
+  }
+
+  .shopping-print__dates {
+    margin: 2pt 0 12pt;
+    padding-bottom: 4pt;
+    border-bottom: 0.75pt solid #000;
+    font-size: 11pt;
+  }
+
+  .shopping-print__body {
+    column-count: 2;
+    column-gap: 10mm;
+  }
+
+  .shopping-print__store {
+    margin: 0 0 6pt;
+    padding-bottom: 2pt;
+    border-bottom: 0.5pt solid #000;
+    font-size: 13pt;
+    font-weight: 600;
+    line-height: 17pt;
+    break-after: avoid;
+  }
+
+  .shopping-print__group + .shopping-print__group {
+    margin-top: 12pt;
+  }
+
+  .shopping-print__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .shopping-print__item {
+    display: flex;
+    gap: 3mm;
+    align-items: flex-start;
+    margin-bottom: 6pt;
+    break-inside: avoid;
+  }
+
+  /* Always empty, also for products already bought: it is there to be ticked by hand. */
+  .shopping-print__box {
+    flex: none;
+    width: 4mm;
+    height: 4mm;
+    margin-top: 2pt;
+    border: 0.75pt solid #000;
+  }
+
+  .shopping-print__amount {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .shopping-print__origin {
+    display: block;
+    color: #444;
+    font-size: 8.5pt;
+    line-height: 11pt;
+  }
+
+  .shopping-print__footer {
+    margin-top: 12pt;
+    color: #444;
+    font-size: 8pt;
+  }
+}
+
+/* Narrow paper (a receipt printer, a phone "print to PDF"): one column. */
+@media print and (max-width: 150mm) {
+  .shopping-print__body {
+    column-count: 1;
+  }
+}

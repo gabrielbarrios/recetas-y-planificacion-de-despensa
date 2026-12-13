@@ -1,0 +1,15 @@
+{
+  "collectionName": "components_recipe_steps",
+  "info": {
+    "displayName": "Recipe step",
+    "description": "One preparation step of a recipe, in order."
+  },
+  "options": {},
+  "attributes": {
+    "text": {
+      "type": "text",
+      "required": true,
+      "maxLength": 2000
+    }
+  }
+}

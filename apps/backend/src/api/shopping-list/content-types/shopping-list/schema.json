@@ -1,0 +1,56 @@
+{
+  "kind": "collectionType",
+  "collectionName": "shopping_lists",
+  "info": {
+    "singularName": "shopping-list",
+    "pluralName": "shopping-lists",
+    "displayName": "Shopping list",
+    "description": "Shopping list of a pantry plan (synced resource). Only reachable through custom routes."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "uid": {
+      "type": "string",
+      "required": true,
+      "maxLength": 36
+    },
+    "owner": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "useJoinTable": false,
+      "private": true
+    },
+    "version": {
+      "type": "integer",
+      "required": true,
+      "default": 1,
+      "min": 1
+    },
+    "changeSeq": {
+      "type": "biginteger",
+      "required": true
+    },
+    "lastOpId": {
+      "type": "string",
+      "maxLength": 36,
+      "private": true
+    },
+    "deletedAt": {
+      "type": "datetime"
+    },
+    "plan": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::pantry-plan.pantry-plan",
+      "useJoinTable": false
+    },
+    "generatedAt": {
+      "type": "datetime",
+      "required": true
+    }
+  }
+}

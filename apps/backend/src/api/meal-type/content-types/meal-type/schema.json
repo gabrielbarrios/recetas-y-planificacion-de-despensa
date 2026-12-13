@@ -1,0 +1,32 @@
+{
+  "kind": "collectionType",
+  "collectionName": "meal_types",
+  "info": {
+    "singularName": "meal-type",
+    "pluralName": "meal-types",
+    "displayName": "Meal type",
+    "description": "Fixed catalog of meal types, seeded at bootstrap. Read-only."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "key": {
+      "type": "string",
+      "required": true,
+      "unique": true,
+      "maxLength": 40
+    },
+    "name": {
+      "type": "string",
+      "required": true,
+      "maxLength": 60
+    },
+    "sortOrder": {
+      "type": "integer",
+      "required": true,
+      "default": 0
+    }
+  }
+}

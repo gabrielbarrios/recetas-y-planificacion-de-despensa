@@ -1,0 +1,32 @@
+{
+  "kind": "collectionType",
+  "collectionName": "sync_states",
+  "info": {
+    "singularName": "sync-state",
+    "pluralName": "sync-states",
+    "displayName": "Sync state",
+    "description": "One row per user with the last change sequence handed out and the purge horizon. Not exposed by the API."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "owner": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "plugin::users-permissions.user",
+      "useJoinTable": false,
+      "private": true
+    },
+    "lastSeq": {
+      "type": "biginteger",
+      "required": true,
+      "default": "0"
+    },
+    "purgedSeq": {
+      "type": "biginteger",
+      "default": "0"
+    }
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "kind": "collectionType",
+  "collectionName": "shopping_list_items",
+  "info": {
+    "singularName": "shopping-list-item",
+    "pluralName": "shopping-list-items",
+    "displayName": "Shopping list item",
+    "description": "Product of a shopping list (synced resource, marked on its own). Only reachable through custom routes."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "uid": {
+      "type": "string",
+      "required": true,
+      "maxLength": 36
+    },
+    "owner": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "useJoinTable": false,
+      "private": true
+    },
+    "version": {
+      "type": "integer",
+      "required": true,
+      "default": 1,
+      "min": 1
+    },
+    "changeSeq": {
+      "type": "biginteger",
+      "required": true
+    },
+    "lastOpId": {
+      "type": "string",
+      "maxLength": 36,
+      "private": true
+    },
+    "deletedAt": {
+      "type": "datetime"
+    },
+    "list": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::shopping-list.shopping-list",
+      "useJoinTable": false
+    },
+    "ingredientUid": {
+      "type": "string",
+      "required": true,
+      "maxLength": 36
+    },
+    "ingredientName": {
+      "type": "string",
+      "required": true,
+      "maxLength": 120
+    },
+    "quantityNum": {
+      "type": "integer",
+      "required": true,
+      "min": 1
+    },
+    "quantityDen": {
+      "type": "integer",
+      "required": true,
+      "min": 1
+    },
+    "unitUid": {
+      "type": "string",
+      "required": true,
+      "maxLength": 36
+    },
+    "unitName": {
+      "type": "string",
+      "required": true,
+      "maxLength": 120
+    },
+    "storeUid": {
+      "type": "string",
+      "maxLength": 36
+    },
+    "storeName": {
+      "type": "string",
+      "maxLength": 120
+    },
+    "sources": {
+      "type": "json",
+      "required": true
+    },
+    "checked": {
+      "type": "boolean",
+      "required": true,
+      "default": false
+    },
+    "checkedAt": {
+      "type": "datetime"
+    },
+    "sortOrder": {
+      "type": "integer",
+      "required": true,
+      "default": 0,
+      "min": 0
+    }
+  }
+}

@@ -1,0 +1,155 @@
+/**
+ * Phase 3 main flow against the real backend (TASKS 3.10): publish, find in
+ * Buscar, save, read offline, and lose access when the owner takes the recipe
+ * back (decision Q-05). Functional: runs on the desktop project only.
+ */
+import type { Page } from '@playwright/test';
+import { unique } from '../support/ids';
+import { apiUser, expect, expectInApp, h1, signIn, test } from './support/app';
+import {
+  apiCreateRecipe,
+  card,
+  cards,
+  choose,
+  expectSynced,
+  fillMinimalRecipe,
+  saveButton,
+  saveRecipe,
+} from './support/recipes';
+
+const searchBox = (page: Page) => page.getByRole('searchbox', { name: /Buscar por nombre/ });
+
+test.describe('public recipes: search, save and lose', () => {
+  test('a recipe published by one user is found, saved and read offline by another', async ({
+    page,
+    context,
+  }) => {
+    const author = await apiUser('autor');
+    const reader = await apiUser('lector');
+    const id = unique();
+    const name = `Pozole público ${id}`;
+    const hidden = `Pozole privado ${id}`;
+
+    // The author publishes from the form; a private twin must never surface.
+    await signIn(page, author);
+    await expectInApp(page);
+    await apiCreateRecipe(author, { name: hidden });
+    await page.goto('/recetas/nueva/');
+    await expect(h1(page, 'Nueva receta')).toBeVisible();
+    await fillMinimalRecipe(page, name);
+    await choose(page, 'Visibilidad', 'Pública');
+    const recipeUid = await saveRecipe(page, name);
+    await expectSynced(page);
+
+    // The reader, in a clean browser profile.
+    const readerContext = await context.browser()!.newContext();
+    const second = await readerContext.newPage();
+    try {
+      await signIn(second, reader);
+      await expectInApp(second);
+      await second.goto('/buscar/');
+      await expect(h1(second, 'Buscar')).toBeVisible();
+      // Accents and case do not matter.
+      await searchBox(second).fill(`POZOLE PUBLICO ${id}`);
+      await expect(cards(second)).toHaveCount(1);
+      await searchBox(second).fill(id);
+      await expect(card(second, new RegExp(name))).toBeVisible();
+      await expect(second.getByText(hidden)).toHaveCount(0);
+
+      // Public detail: author, no owner actions.
+      await card(second, new RegExp(name)).click();
+      await expect(h1(second, name)).toBeVisible();
+      await expect(second.getByText(`De ${author.username}`)).toBeVisible();
+      await expect(second.getByRole('link', { name: /Editar/ })).toHaveCount(0);
+      await expect(second.getByRole('button', { name: /Eliminar/ })).toHaveCount(0);
+
+      await second.getByRole('button', { name: 'Guardar receta' }).click();
+      await expect(second.getByText('Guardada en tus recetas')).toBeVisible();
+      await expect(second.getByRole('button', { name: 'Quitar de guardadas' })).toBeVisible();
+      await expectSynced(second);
+
+      // It lives in Recetas now, and opens without connection.
+      await second.goto('/recetas/');
+      await expectInApp(second, 'Recetas');
+      await expect(card(second, new RegExp(name))).toBeVisible();
+      await readerContext.setOffline(true);
+      await card(second, new RegExp(name)).click();
+      await expect(h1(second, name)).toBeVisible();
+      await expect(second.getByText('Mezcla todo y sirve.')).toBeVisible();
+      await readerContext.setOffline(false);
+
+      // The author makes it private: a warning first, then the reader loses it.
+      await page.goto(`/recetas/editar/?id=${recipeUid}`);
+      await expect(h1(page, 'Editar receta')).toBeVisible();
+      await choose(page, 'Visibilidad', 'Privada');
+      await saveButton(page).click();
+      const warning = page.getByRole('alertdialog', {
+        name: new RegExp(`¿Hacer privada «${name}»`),
+      });
+      await expect(warning).toBeVisible();
+      await expect(warning).toContainText('Quienes la guardaron dejarán de verla');
+      await warning.getByRole('button', { name: 'Hacer privada y guardar' }).click();
+      await expect(h1(page, name)).toBeVisible();
+      await expectSynced(page);
+
+      // Opening the app syncs and asks the server about saved recipes.
+      await second.goto('/recetas/');
+      await expectInApp(second, 'Recetas');
+      await expect(
+        second.getByText(`«${name}» ya no está disponible`, { exact: false }),
+      ).toBeVisible({
+        timeout: 20_000,
+      });
+      await searchBox(second).fill(id);
+      await expect(card(second, new RegExp(name))).toContainText('No disponible');
+      await card(second, new RegExp(name)).click();
+      await expect(second.getByText('Mezcla todo y sirve.')).toHaveCount(0);
+      await second.getByRole('button', { name: 'Quitar de guardadas' }).click();
+      await expect(second.getByText('Quitada de tus guardadas')).toBeVisible();
+
+      // And Buscar no longer offers it.
+      await second.goto('/buscar/');
+      await expect(h1(second, 'Buscar')).toBeVisible();
+      await searchBox(second).fill(id);
+      await expect(second.getByText('No hay recetas con esos filtros')).toBeVisible();
+    } finally {
+      await readerContext.close();
+    }
+  });
+
+  test('own recipes are marked in Buscar and cannot be saved; more results load on demand', async ({
+    page,
+  }) => {
+    const author = await apiUser('muchas');
+    const id = unique();
+    // 20 public recipes: one page of 18 plus two.
+    for (let index = 1; index <= 20; index += 1) {
+      await apiCreateRecipe(author, {
+        name: `Tamal ${id} ${String(index).padStart(2, '0')}`,
+        visibility: 'public',
+      });
+    }
+    await signIn(page, author);
+    await expectInApp(page);
+    await page.goto('/buscar/');
+    await expect(h1(page, 'Buscar')).toBeVisible();
+    // The unfiltered selection can look the same (18 cards of 20): wait for
+    // the answer to this search before counting.
+    const answered = page.waitForResponse((response) => response.url().includes(`+${id}`));
+    await searchBox(page).fill(`tamal ${id}`);
+    await answered;
+    await expect(page.getByText('Mostrando 18 de 20 recetas')).toBeVisible();
+    await expect(cards(page)).toHaveCount(18);
+    await expect(cards(page).first()).toContainText('Tuya');
+
+    await page.getByRole('button', { name: 'Cargar más recetas' }).click();
+    await expect(cards(page)).toHaveCount(20);
+    // Focus lands on the first card that was added, not back at the top.
+    await expect(cards(page).nth(18).getByRole('link')).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Cargar más recetas' })).toHaveCount(0);
+
+    await cards(page).first().getByRole('link').click();
+    await expect(page.getByRole('button', { name: 'Guardar receta' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Quitar de guardadas' })).toHaveCount(0);
+  });
+});

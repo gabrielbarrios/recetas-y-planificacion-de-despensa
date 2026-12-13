@@ -1,0 +1,98 @@
+{
+  "kind": "collectionType",
+  "collectionName": "measurement_units",
+  "info": {
+    "singularName": "measurement-unit",
+    "pluralName": "measurement-units",
+    "displayName": "Measurement unit",
+    "description": "Global catalog (scope global) and custom units of users (scope custom, synced). Only reachable through custom routes."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "uid": {
+      "type": "string",
+      "required": true,
+      "maxLength": 36
+    },
+    "owner": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "useJoinTable": false,
+      "private": true
+    },
+    "version": {
+      "type": "integer",
+      "required": true,
+      "default": 1,
+      "min": 1
+    },
+    "changeSeq": {
+      "type": "biginteger",
+      "required": true,
+      "default": "0"
+    },
+    "lastOpId": {
+      "type": "string",
+      "maxLength": 36,
+      "private": true
+    },
+    "deletedAt": {
+      "type": "datetime"
+    },
+    "name": {
+      "type": "string",
+      "required": true,
+      "maxLength": 40
+    },
+    "nameNormalized": {
+      "type": "string",
+      "required": true,
+      "maxLength": 40,
+      "private": true
+    },
+    "scope": {
+      "type": "enumeration",
+      "enum": ["global", "custom"],
+      "required": true,
+      "default": "custom"
+    },
+    "status": {
+      "type": "enumeration",
+      "enum": ["active", "merged"],
+      "required": true,
+      "default": "active"
+    },
+    "mergedInto": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::measurement-unit.measurement-unit",
+      "useJoinTable": false
+    },
+    "namePlural": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "abbreviation": {
+      "type": "string",
+      "maxLength": 12
+    },
+    "dimension": {
+      "type": "enumeration",
+      "enum": ["mass", "volume", "count", "other"],
+      "required": true,
+      "default": "other"
+    },
+    "baseFactorNum": {
+      "type": "integer",
+      "min": 1
+    },
+    "baseFactorDen": {
+      "type": "integer",
+      "min": 1
+    }
+  }
+}

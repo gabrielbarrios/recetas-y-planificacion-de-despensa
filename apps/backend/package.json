@@ -1,0 +1,45 @@
+{
+  "name": "@despensa/backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Despensa API (Strapi 5)",
+  "scripts": {
+    "build": "strapi build",
+    "console": "strapi console",
+    "dev": "strapi develop",
+    "develop": "strapi develop",
+    "purge": "node scripts/purge-deleted.mjs",
+    "start": "strapi start",
+    "strapi": "strapi",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@despensa/shared": "workspace:*",
+    "@despensa/types": "workspace:*",
+    "@despensa/validation": "workspace:*",
+    "@strapi/database": "5.65.0",
+    "@strapi/plugin-users-permissions": "5.65.0",
+    "@strapi/provider-email-nodemailer": "5.65.0",
+    "@strapi/strapi": "5.65.0",
+    "pg": "8.20.0",
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0",
+    "react-router-dom": "^6.30.3",
+    "styled-components": "^6.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=22.0.0 <=26.x.x",
+    "npm": ">=6.0.0"
+  },
+  "strapi": {
+    "uuid": "cd6edad0-511e-48b2-959c-25f0f22b70ac",
+    "installId": "5652122e695c6d75e2ba71b2932c185b8838b78cbc7bcd41438d4af9bb3f1286"
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "kind": "collectionType",
+  "collectionName": "pantry_plans",
+  "info": {
+    "singularName": "pantry-plan",
+    "pluralName": "pantry-plans",
+    "displayName": "Pantry plan",
+    "description": "Accepted meal plan of a user (synced resource). Only reachable through custom routes."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "uid": {
+      "type": "string",
+      "required": true,
+      "maxLength": 36
+    },
+    "owner": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "useJoinTable": false,
+      "private": true
+    },
+    "version": {
+      "type": "integer",
+      "required": true,
+      "default": 1,
+      "min": 1
+    },
+    "changeSeq": {
+      "type": "biginteger",
+      "required": true
+    },
+    "lastOpId": {
+      "type": "string",
+      "maxLength": 36,
+      "private": true
+    },
+    "deletedAt": {
+      "type": "datetime"
+    },
+    "name": {
+      "type": "string",
+      "required": true,
+      "maxLength": 80
+    },
+    "planType": {
+      "type": "enumeration",
+      "enum": ["day", "week", "custom"],
+      "required": true
+    },
+    "startDate": {
+      "type": "date",
+      "required": true
+    },
+    "endDate": {
+      "type": "date",
+      "required": true
+    },
+    "mealTypes": {
+      "type": "relation",
+      "relation": "manyToMany",
+      "target": "api::meal-type.meal-type"
+    },
+    "filters": {
+      "type": "json"
+    },
+    "meals": {
+      "type": "component",
+      "repeatable": true,
+      "component": "plan.meal"
+    }
+  }
+}

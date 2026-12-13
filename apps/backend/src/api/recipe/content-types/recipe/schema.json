@@ -1,0 +1,102 @@
+{
+  "kind": "collectionType",
+  "collectionName": "recipes",
+  "info": {
+    "singularName": "recipe",
+    "pluralName": "recipes",
+    "displayName": "Recipe",
+    "description": "Recipe of a user (synced resource). Only reachable through custom routes."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "uid": {
+      "type": "string",
+      "required": true,
+      "maxLength": 36
+    },
+    "owner": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "useJoinTable": false,
+      "private": true
+    },
+    "version": {
+      "type": "integer",
+      "required": true,
+      "default": 1,
+      "min": 1
+    },
+    "changeSeq": {
+      "type": "biginteger",
+      "required": true
+    },
+    "lastOpId": {
+      "type": "string",
+      "maxLength": 36,
+      "private": true
+    },
+    "deletedAt": {
+      "type": "datetime"
+    },
+    "name": {
+      "type": "string",
+      "required": true,
+      "maxLength": 120
+    },
+    "nameNormalized": {
+      "type": "string",
+      "required": true,
+      "maxLength": 120,
+      "private": true
+    },
+    "visibility": {
+      "type": "enumeration",
+      "enum": ["private", "public"],
+      "required": true,
+      "default": "private"
+    },
+    "servings": {
+      "type": "integer",
+      "required": true,
+      "min": 1,
+      "max": 100
+    },
+    "mealTypes": {
+      "type": "relation",
+      "relation": "manyToMany",
+      "target": "api::meal-type.meal-type"
+    },
+    "durationMinutes": {
+      "type": "integer",
+      "min": 1,
+      "max": 1440
+    },
+    "difficulty": {
+      "type": "enumeration",
+      "enum": ["easy", "medium", "hard"]
+    },
+    "cost": {
+      "type": "enumeration",
+      "enum": ["low", "medium", "high"]
+    },
+    "ingredients": {
+      "type": "component",
+      "repeatable": true,
+      "component": "recipe.ingredient"
+    },
+    "steps": {
+      "type": "component",
+      "repeatable": true,
+      "component": "recipe.step"
+    },
+    "image": {
+      "type": "media",
+      "multiple": false,
+      "allowedTypes": ["images"]
+    }
+  }
+}

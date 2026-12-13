@@ -1,0 +1,498 @@
+'use client';
+
+import {
+  formatDayName,
+  formatPlanRange,
+  formatShortDay,
+  hasSlotAlternative,
+  listPlanDates,
+  planSlots,
+  replacePlanSlot,
+  type GeneratedMeal,
+  type PlanGeneratorFilters,
+  type PlanSlot,
+} from '@despensa/shared';
+import { ChevronDown, CircleAlert, Search, Shuffle } from 'lucide-react';
+import Link from 'next/link';
+import { useMemo, useState, type ReactNode } from 'react';
+import {
+  Badge,
+  Button,
+  IconButton,
+  cx,
+  plural,
+  showToast,
+  useAnnouncer,
+  useMediaQuery,
+} from '@/components/ui';
+import { useRecipeImageSources, type LibraryRecipe } from '@/data';
+import { cardColorIndex } from '../recipes/recipe-card';
+import { capitalize, mealTypeName, slotLabel, type MealTypeNames } from './plan-text';
+import { RecipePickerDialog } from './recipe-picker-dialog';
+
+/** A slot as the grid receives it; `recipeName` is the copy kept by an accepted plan. */
+export interface PlanGridMeal extends PlanSlot {
+  recipeUid: string | null;
+  recipeName?: string | null;
+}
+
+export interface PlanGridProps {
+  startDate: string;
+  endDate: string;
+  /** Meal type keys of the plan, in its order. */
+  mealTypes: readonly string[];
+  mealTypeNames: MealTypeNames;
+  meals: readonly PlanGridMeal[];
+  /** The recipes the user can plan with: own and saved ones still available. */
+  recipes: readonly LibraryRecipe[];
+  /** Filters "generate another" respects. */
+  filters: PlanGeneratorFilters;
+  /** Today's local date, to mark the current day. */
+  today: string;
+  /** Puts a recipe (or none) in one slot. May reject: the grid tells the user. */
+  onChange: (slot: PlanSlot, recipeUid: string | null) => void | Promise<void>;
+}
+
+const THUMBNAILS = [
+  'bg-card-1',
+  'bg-card-2',
+  'bg-card-3',
+  'bg-card-4',
+  'bg-card-5',
+  'bg-card-6',
+] as const;
+
+const slotKey = (slot: PlanSlot): string => `${slot.date}|${slot.mealType}`;
+
+interface SlotView {
+  slot: PlanSlot;
+  label: string;
+  recipeUid: string | null;
+  /** The recipe, when the user can still use it. */
+  recipe: LibraryRecipe | null;
+  /** Name kept by the plan for a recipe that is gone. */
+  savedName: string | null;
+  canShuffle: boolean;
+}
+
+interface SlotProps {
+  view: SlotView;
+  imageUrl: string | null;
+  compact: boolean;
+  onSearch: () => void;
+  onShuffle: () => void;
+}
+
+function Thumbnail({ view, imageUrl }: { view: SlotView; imageUrl: string | null }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const base = 'flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm';
+  if (!view.recipe) {
+    return view.recipeUid ? (
+      <span aria-hidden="true" className={cx(base, 'bg-neutral-200 text-fg-muted')}>
+        <CircleAlert size={20} />
+      </span>
+    ) : (
+      <span aria-hidden="true" className={cx(base, 'border border-dashed border-control')} />
+    );
+  }
+  if (imageUrl && failed !== imageUrl) {
+    return (
+      <span aria-hidden="true" className={cx(base, 'bg-neutral-800')}>
+        <img
+          src={imageUrl}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(imageUrl)}
+          className="size-full object-cover"
+        />
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className={cx(
+        base,
+        THUMBNAILS[cardColorIndex(view.recipe.uid)],
+        'font-display text-lg font-semibold text-white',
+      )}
+    >
+      {view.recipe.name.trim().charAt(0).toLocaleUpperCase('es-MX')}
+    </span>
+  );
+}
+
+/** One slot: what it holds and its two actions (DESIGN_SYSTEM §6.3). */
+function Slot({ view, imageUrl, compact, onSearch, onShuffle }: SlotProps) {
+  const { recipe, recipeUid, savedName, label } = view;
+  const size = compact ? 'sm' : 'md';
+
+  return (
+    <div className={cx('flex min-w-0 gap-2', compact ? 'flex-col' : 'items-center')}>
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <Thumbnail view={view} imageUrl={imageUrl} />
+        <div className="min-w-0 flex-1">
+          {recipe ? (
+            <Link
+              href={`/recetas/ver/?id=${recipe.uid}`}
+              className={cx(
+                'line-clamp-2 rounded-sm font-medium wrap-anywhere text-fg underline-offset-[3px] hover:underline',
+                compact ? 'text-sm' : 'text-base',
+              )}
+            >
+              {recipe.name}
+            </Link>
+          ) : recipeUid ? (
+            <p className={cx('wrap-anywhere text-fg-muted', compact ? 'text-sm' : 'text-base')}>
+              <span className="line-clamp-2 font-medium">{savedName ?? 'Receta'}</span>
+              <span className="block text-sm">Ya no está disponible</span>
+            </p>
+          ) : (
+            <p className={cx('text-fg-muted', compact ? 'text-sm' : 'text-base')}>Sin receta</p>
+          )}
+        </div>
+      </div>
+      {/* The same two buttons whatever the slot holds, so focus stays put when it changes. */}
+      <div className={cx('flex shrink-0', compact ? 'gap-2' : 'gap-1')}>
+        <IconButton
+          size={size}
+          label={`Buscar receta para ${label}`}
+          icon={<Search aria-hidden="true" size={20} />}
+          onPress={onSearch}
+        />
+        <IconButton
+          size={size}
+          label={`Generar otra receta para ${label}`}
+          icon={<Shuffle aria-hidden="true" size={20} />}
+          isDisabled={!view.canShuffle}
+          onPress={onShuffle}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The meals of a plan, day by day (DESIGN_SYSTEM §6.3). From 768 px a real
+ * table: days are rows, meal types are columns, each with its header. Below
+ * that, one block per day with its meals as a list; the page never scrolls
+ * sideways. Every slot has "Buscar una receta" and "Generar otra", named after
+ * its day and meal type, and each change is announced.
+ */
+export function PlanGrid({
+  startDate,
+  endDate,
+  mealTypes,
+  mealTypeNames,
+  meals,
+  recipes,
+  filters,
+  today,
+  onChange,
+}: PlanGridProps) {
+  const isWide = useMediaQuery('(min-width: 48rem)');
+  const { announce, region } = useAnnouncer();
+  const [picking, setPicking] = useState<PlanSlot | null>(null);
+  const [isPickerOpen, setPickerOpen] = useState(false);
+
+  const dates = useMemo(() => listPlanDates(startDate, endDate), [startDate, endDate]);
+  const byUid = useMemo(() => new Map(recipes.map((recipe) => [recipe.uid, recipe])), [recipes]);
+
+  /** Every slot of the plan, in order, with what it holds (missing ones are empty). */
+  const normalized = useMemo<PlanGridMeal[]>(() => {
+    const given = new Map(meals.map((meal) => [slotKey(meal), meal]));
+    return planSlots(dates, mealTypes).map(
+      (slot) => given.get(slotKey(slot)) ?? { ...slot, recipeUid: null },
+    );
+  }, [meals, dates, mealTypes]);
+
+  const views = useMemo(() => {
+    const generated: GeneratedMeal[] = normalized.map(({ date, mealType, recipeUid }) => ({
+      date,
+      mealType,
+      recipeUid,
+    }));
+    return new Map(
+      normalized.map((meal): [string, SlotView] => {
+        const slot = { date: meal.date, mealType: meal.mealType };
+        return [
+          slotKey(slot),
+          {
+            slot,
+            label: slotLabel(slot, mealTypeNames),
+            recipeUid: meal.recipeUid,
+            recipe: meal.recipeUid ? (byUid.get(meal.recipeUid) ?? null) : null,
+            savedName: meal.recipeName ?? null,
+            canShuffle: hasSlotAlternative({
+              meals: generated,
+              slot,
+              candidates: recipes,
+              filters,
+            }),
+          },
+        ];
+      }),
+    );
+  }, [normalized, byUid, recipes, filters, mealTypeNames]);
+
+  const planned = useMemo(
+    () =>
+      [...new Set(normalized.flatMap((meal) => meal.recipeUid ?? []))].flatMap(
+        (uid) => byUid.get(uid) ?? [],
+      ),
+    [normalized, byUid],
+  );
+  const images = useRecipeImageSources(planned);
+  const usedUids = useMemo(() => new Set(planned.map((recipe) => recipe.uid)), [planned]);
+
+  const apply = async (slot: PlanSlot, recipeUid: string | null, message: string) => {
+    try {
+      await onChange(slot, recipeUid);
+      announce(message);
+    } catch {
+      showToast({
+        variant: 'error',
+        message: 'No pudimos cambiar esa receta. Inténtalo de nuevo en un momento.',
+      });
+    }
+  };
+
+  const shuffle = (slot: PlanSlot) => {
+    const label = slotLabel(slot, mealTypeNames);
+    const result = replacePlanSlot({
+      meals: normalized.map(({ date, mealType, recipeUid }) => ({ date, mealType, recipeUid })),
+      slot,
+      candidates: recipes,
+      filters,
+    });
+    if (!result.changed || result.recipeUid === null) {
+      announce(`${label}: no hay otra receta para este espacio`);
+      return;
+    }
+    const name = byUid.get(result.recipeUid)?.name ?? '';
+    void apply(
+      slot,
+      result.recipeUid,
+      result.repeated
+        ? `${label}: ahora es ${name}. Ya no quedan recetas sin usar, así que se repite en el plan.`
+        : `${label}: ahora es ${name}`,
+    );
+  };
+
+  const slotOf = (date: string, mealType: string): SlotView =>
+    views.get(slotKey({ date, mealType })) as SlotView;
+  const renderSlot = (view: SlotView, compact: boolean) => (
+    <Slot
+      view={view}
+      compact={compact}
+      imageUrl={view.recipe ? (images.get(view.recipe.uid) ?? null) : null}
+      onSearch={() => {
+        setPicking(view.slot);
+        setPickerOpen(true);
+      }}
+      onShuffle={() => shuffle(view.slot)}
+    />
+  );
+
+  const pickingView = picking ? views.get(slotKey(picking)) : undefined;
+
+  return (
+    <div>
+      {region}
+      {isWide ? (
+        <div
+          role="region"
+          aria-label="Tabla del plan, desplazable"
+          tabIndex={0}
+          className="overflow-x-auto rounded-lg border border-line bg-surface"
+        >
+          <table className="w-full border-collapse text-left">
+            <caption className="sr-only">Plan {formatPlanRange(startDate, endDate)}</caption>
+            <thead>
+              <tr>
+                <th scope="col" className="w-28 border-b border-line bg-canvas p-3">
+                  <span className="sr-only">Día</span>
+                </th>
+                {mealTypes.map((key) => (
+                  <th
+                    key={key}
+                    scope="col"
+                    className="min-w-42 border-b border-l border-line bg-canvas p-3 text-sm font-semibold text-fg"
+                  >
+                    {mealTypeName(mealTypeNames, key)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {dates.map((date) => (
+                <tr key={date} className="border-b border-line last:border-b-0">
+                  <th
+                    scope="row"
+                    className={cx(
+                      'sticky left-0 w-28 p-3 align-top text-sm font-semibold text-fg',
+                      date === today ? 'bg-primary-soft' : 'bg-canvas',
+                    )}
+                  >
+                    <span aria-hidden="true">{formatShortDay(date)}</span>
+                    <span className="sr-only">{formatDayName(date)}</span>
+                    {date === today ? (
+                      <Badge tone="solid" className="mt-1">
+                        Hoy
+                      </Badge>
+                    ) : null}
+                  </th>
+                  {mealTypes.map((key) => (
+                    <td key={key} className="min-w-42 border-l border-line p-3 align-top">
+                      {renderSlot(slotOf(date, key), true)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Agenda
+          dates={dates}
+          mealTypes={mealTypes}
+          mealTypeNames={mealTypeNames}
+          today={today}
+          slotOf={slotOf}
+          renderSlot={(view) => renderSlot(view, false)}
+        />
+      )}
+
+      <RecipePickerDialog
+        isOpen={isPickerOpen && pickingView !== undefined}
+        onOpenChange={setPickerOpen}
+        slotName={pickingView?.label ?? ''}
+        mealType={picking?.mealType ?? ''}
+        recipes={recipes}
+        mealTypeNames={mealTypeNames}
+        currentUid={pickingView?.recipeUid ?? null}
+        usedUids={usedUids}
+        onPick={(recipe) => {
+          if (!pickingView || recipe.uid === pickingView.recipeUid) return;
+          void apply(pickingView.slot, recipe.uid, `${pickingView.label}: ahora es ${recipe.name}`);
+        }}
+        onClear={() => {
+          if (pickingView) void apply(pickingView.slot, null, `${pickingView.label}: quedó vacío`);
+        }}
+      />
+    </div>
+  );
+}
+
+interface AgendaProps {
+  dates: readonly string[];
+  mealTypes: readonly string[];
+  mealTypeNames: MealTypeNames;
+  today: string;
+  slotOf: (date: string, mealType: string) => SlotView;
+  renderSlot: (view: SlotView) => ReactNode;
+}
+
+/** Plans longer than this start with one day open (DESIGN_SYSTEM §6.3). */
+const ALL_OPEN_UP_TO = 7;
+
+/** Narrow screens: one block per day, its meals as a list. */
+function Agenda({ dates, mealTypes, mealTypeNames, today, slotOf, renderSlot }: AgendaProps) {
+  const collapsible = dates.length > ALL_OPEN_UP_TO;
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => {
+    if (!collapsible) return new Set(dates);
+    const first = dates.includes(today) ? today : dates[0];
+    return new Set(first ? [first] : []);
+  });
+  // Days added by a change of range are shown open while everything fits.
+  const isOpen = (date: string) => !collapsible || open.has(date);
+
+  const toggle = (date: string) => {
+    setOpen((current) => {
+      const next = new Set(current);
+      if (next.has(date)) next.delete(date);
+      else next.add(date);
+      return next;
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      {collapsible ? (
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          <Button variant="link" className="text-sm" onPress={() => setOpen(new Set(dates))}>
+            Abrir todos los días
+          </Button>
+          <Button variant="link" className="text-sm" onPress={() => setOpen(new Set())}>
+            Cerrar todos los días
+          </Button>
+        </div>
+      ) : null}
+      {dates.map((date) => {
+        const expanded = isOpen(date);
+        const filled = mealTypes.filter((key) => slotOf(date, key).recipeUid !== null).length;
+        const heading = capitalize(formatDayName(date));
+        const panelId = `plan-day-${date}`;
+        return (
+          <section
+            key={date}
+            aria-label={heading}
+            className={cx(
+              'rounded-lg border border-line bg-surface',
+              date === today && 'border-l-4 border-l-primary',
+            )}
+          >
+            <h3 className="font-display text-lg text-fg">
+              {collapsible ? (
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  aria-controls={panelId}
+                  onClick={() => toggle(date)}
+                  className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-4 py-2 text-left"
+                >
+                  <span>
+                    {heading}
+                    {date === today ? <span className="sr-only">, hoy</span> : null}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2 font-sans text-sm font-normal text-fg-muted">
+                    {filled} de {plural(mealTypes.length, 'comida', 'comidas')}
+                    <ChevronDown
+                      aria-hidden="true"
+                      size={20}
+                      className={cx(
+                        'transition-transform duration-(--duration-fast) motion-reduce:transition-none',
+                        expanded && 'rotate-180',
+                      )}
+                    />
+                  </span>
+                </button>
+              ) : (
+                <span className="flex min-h-12 items-center justify-between gap-3 px-4 py-2">
+                  <span>{heading}</span>
+                  {date === today ? <Badge tone="solid">Hoy</Badge> : null}
+                </span>
+              )}
+            </h3>
+            <ul id={panelId} hidden={!expanded} className="border-t border-line">
+              {mealTypes.map((key) => {
+                const view = slotOf(date, key);
+                return (
+                  <li key={key} className="border-b border-line px-4 py-3 last:border-b-0">
+                    <div role="group" aria-label={view.label} className="flex flex-col gap-1.5">
+                      <p className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
+                        {mealTypeName(mealTypeNames, key)}
+                      </p>
+                      {renderSlot(view)}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}

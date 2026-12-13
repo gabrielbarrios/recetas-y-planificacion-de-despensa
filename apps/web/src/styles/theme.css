@@ -1,0 +1,305 @@
+/* Design tokens. Copied verbatim from docs/DESIGN_SYSTEM.md §4: do not edit values here
+   without updating that document and re-running its contrast checks. */
+@import 'tailwindcss';
+
+@theme {
+  /* ---------- Reset default palette: only system colors are available ---------- */
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  /* ---------- Base scales ---------- */
+  --color-neutral-50: #fbf8f3;
+  --color-neutral-100: #f4efe6;
+  --color-neutral-200: #e8e0d3;
+  --color-neutral-300: #d5caba;
+  --color-neutral-400: #a89b88;
+  --color-neutral-500: #857866;
+  --color-neutral-600: #6b5f50;
+  --color-neutral-700: #4f453a;
+  --color-neutral-800: #352e26;
+  --color-neutral-900: #221d18;
+  --color-neutral-950: #14110e;
+
+  --color-brand-50: #eff5ee;
+  --color-brand-100: #dce9da;
+  --color-brand-200: #b9d3b6;
+  --color-brand-300: #8db78a;
+  --color-brand-400: #5e9560;
+  --color-brand-500: #3f7a45;
+  --color-brand-600: #2f6337;
+  --color-brand-700: #264f2d;
+  --color-brand-800: #1e3f24;
+  --color-brand-900: #162e1b;
+
+  --color-accent-50: #fcf1ec;
+  --color-accent-100: #f8ded3;
+  --color-accent-200: #f0bba6;
+  --color-accent-300: #e59474;
+  --color-accent-400: #d6704b;
+  --color-accent-500: #c2552f;
+  --color-accent-600: #a8421f;
+  --color-accent-700: #88341a;
+  --color-accent-800: #6b2915;
+
+  --color-danger-50: #fdecee;
+  --color-danger-100: #f9d2d6;
+  --color-danger-300: #f2a0a6;
+  --color-danger-600: #b4232f;
+  --color-danger-700: #931b26;
+  --color-danger-800: #74151e;
+
+  --color-warning-50: #fdf6e0;
+  --color-warning-100: #faeab8;
+  --color-warning-300: #efc75e;
+  --color-warning-600: #a16a0b;
+  --color-warning-800: #6f4a00;
+
+  --color-info-50: #eaf0fc;
+  --color-info-100: #d3dff8;
+  --color-info-300: #9db8f2;
+  --color-info-600: #1f4fbf;
+  --color-info-700: #1a409b;
+  --color-info-800: #15347d;
+
+  /* Recipe card fallbacks (no image). White text passes 4.5:1 on all of them. */
+  --color-card-1: #264f2d;
+  --color-card-2: #88341a;
+  --color-card-3: #5a2e4f;
+  --color-card-4: #1f5560;
+  --color-card-5: #765510;
+  --color-card-6: #352e26;
+  --color-plum-soft: #f6ecf3;
+
+  /* ---------- Semantic tokens (light theme). Components use ONLY these. ---------- */
+  --color-canvas: #fbf8f3;
+  --color-surface: #ffffff;
+  --color-surface-raised: #ffffff;
+  --color-surface-sunken: #f4efe6;
+  --color-surface-inverse: #221d18;
+
+  --color-fg: #221d18;
+  --color-fg-muted: #6b5f50;
+  --color-fg-disabled: #857866;
+  --color-fg-inverse: #ffffff;
+  --color-fg-on-primary: #ffffff;
+  --color-fg-on-danger: #ffffff;
+
+  --color-line: #e8e0d3;
+  --color-control: #857866;
+  --color-control-hover: #4f453a;
+  --color-control-disabled: #a89b88;
+
+  --color-primary: #2f6337;
+  --color-primary-hover: #264f2d;
+  --color-primary-active: #1e3f24;
+  --color-primary-soft: #eff5ee;
+  --color-primary-soft-strong: #dce9da;
+  --color-link: #264f2d;
+
+  --color-accent: #88341a;
+  --color-accent-soft: #fcf1ec;
+
+  --color-danger: #b4232f;
+  --color-danger-hover: #931b26;
+  --color-danger-active: #74151e;
+  --color-danger-fg: #931b26;
+  --color-danger-soft: #fdecee;
+
+  --color-success: #2f6337;
+  --color-success-fg: #264f2d;
+  --color-success-soft: #eff5ee;
+
+  --color-warning: #a16a0b;
+  --color-warning-fg: #6f4a00;
+  --color-warning-soft: #fdf6e0;
+
+  --color-info: #1f4fbf;
+  --color-info-fg: #1a409b;
+  --color-info-soft: #eaf0fc;
+
+  --color-focus: #1f4fbf;
+  --color-focus-inverse: #ffffff;
+
+  /* 0.64 guarantees 5.63:1 for white text over a pure white photo. Never go below 0.58. */
+  --color-overlay-card: rgb(20 17 14 / 0.64);
+  --color-scrim: rgb(34 29 24 / 0.5);
+  --color-skeleton: #e8e0d3;
+  --color-skeleton-shine: #f4efe6;
+
+  /* ---------- Typography ---------- */
+  /* --font-fraunces / --font-figtree are injected by next/font/local */
+  --font-display: var(--font-fraunces), Georgia, 'Times New Roman', serif;
+  --font-sans: var(--font-figtree), system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl: 1.875rem;
+  --text-3xl--line-height: 2.25rem;
+  --text-4xl: 2.25rem;
+  --text-4xl--line-height: 2.5rem;
+
+  /* ---------- Spacing, radii, shadows ---------- */
+  --spacing: 0.25rem;
+
+  --radius-*: initial;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --shadow-xs: 0 1px 2px rgb(34 29 24 / 0.06);
+  --shadow-sm: 0 2px 6px rgb(34 29 24 / 0.08);
+  --shadow-md: 0 8px 20px rgb(34 29 24 / 0.12);
+  --shadow-lg: 0 16px 40px rgb(34 29 24 / 0.18);
+
+  /* ---------- Breakpoints ---------- */
+  --breakpoint-*: initial;
+  --breakpoint-sm: 40rem; /* 640px */
+  --breakpoint-md: 48rem; /* 768px */
+  --breakpoint-lg: 64rem; /* 1024px */
+  --breakpoint-xl: 80rem; /* 1280px */
+
+  /* ---------- Motion ---------- */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  --animate-spin: spin 0.8s linear infinite;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+
+  @keyframes shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: -200% 0;
+    }
+  }
+}
+
+:root {
+  /* Durations (used as duration-(--duration-fast), etc.) */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+
+  /* Layout constants */
+  --nav-top-height: 64px;
+  --nav-bottom-height: 64px;
+  --content-max: 70rem; /* 1120px */
+
+  /* Safe areas. platform/ may overwrite these on Android if env() reports 0. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* Layers */
+  --z-sticky: 20;
+  --z-nav: 30;
+  --z-popover: 40;
+  --z-scrim: 50;
+  --z-dialog: 60;
+  --z-toast: 70;
+}
+
+/* Dark theme: prepared, not exposed in v1. Only semantic tokens change. */
+[data-theme='dark'] {
+  --color-canvas: #171310;
+  --color-surface: #211c17;
+  --color-surface-raised: #2b251f;
+  --color-surface-sunken: #120f0c;
+  --color-surface-inverse: #f4efe6;
+
+  --color-fg: #f4efe6;
+  --color-fg-muted: #b8ad9c;
+  --color-fg-disabled: #8a7d6b;
+  --color-fg-inverse: #221d18;
+  --color-fg-on-primary: #162e1b;
+  --color-fg-on-danger: #14110e;
+
+  --color-line: #3a322a;
+  --color-control: #8a7d6b;
+  --color-control-hover: #b8ad9c;
+  --color-control-disabled: #3a322a;
+
+  --color-primary: #8db78a;
+  --color-primary-hover: #b9d3b6;
+  --color-primary-active: #dce9da;
+  --color-primary-soft: #1b2e1d;
+  --color-primary-soft-strong: #1e3f24;
+  --color-link: #8db78a;
+
+  --color-accent: #e59474;
+  --color-accent-soft: #2b251f;
+
+  --color-danger: #f2a0a6;
+  --color-danger-hover: #f9d2d6;
+  --color-danger-active: #fdecee;
+  --color-danger-fg: #f2a0a6;
+  --color-danger-soft: #3a1a1d;
+
+  --color-success: #8db78a;
+  --color-success-fg: #8db78a;
+  --color-success-soft: #1b2e1d;
+
+  --color-warning: #efc75e;
+  --color-warning-fg: #efc75e;
+  --color-warning-soft: #3a2c0c;
+
+  --color-info: #9db8f2;
+  --color-info-fg: #9db8f2;
+  --color-info-soft: #18264a;
+
+  --color-focus: #9db8f2;
+  --color-focus-inverse: #1f4fbf;
+
+  --color-skeleton: #2b251f;
+  --color-skeleton-shine: #3a322a;
+}
+
+@layer base {
+  html {
+    background: var(--color-canvas);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Single focus style for the whole app */
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  /* Elements placed on dark or photo backgrounds opt in with this attribute */
+  [data-focus-inverse]:focus-visible,
+  [data-focus-inverse] :focus-visible {
+    outline-color: var(--color-focus-inverse);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 120ms !important;
+      transition-property: opacity, color, background-color, border-color !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

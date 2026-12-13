@@ -1,0 +1,8 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  - 'tests'
+allowBuilds:
+  '@swc/core': true
+  core-js-pure: false
+  esbuild: true

@@ -1,0 +1,28 @@
+{
+  "name": "@despensa/tests",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "API, permission, sync and E2E/accessibility tests against the real backend",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config vitest.contract.config.ts",
+    "test:api": "node scripts/run.mjs api",
+    "test:e2e": "node scripts/run.mjs e2e",
+    "test:api:only": "vitest run",
+    "test:e2e:only": "playwright test"
+  },
+  "dependencies": {
+    "@despensa/shared": "workspace:*",
+    "@despensa/types": "workspace:*",
+    "@despensa/validation": "workspace:*"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.20.7",
+    "fake-indexeddb": "^6.2.9",
+    "typescript": "5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
