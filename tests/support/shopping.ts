@@ -15,9 +15,11 @@ export const ITEM_KEYS = [
   'checked',
   'checkedAt',
   'deletedAt',
+  'excluded',
   'ingredientName',
   'ingredientUid',
   'listUid',
+  'origin',
   'quantity',
   'sortOrder',
   'sources',
@@ -109,7 +111,10 @@ export const source = (
   ...overrides,
 });
 
-/** A valid product coming from that recipe; override what the test is about. */
+/**
+ * A valid product coming from that recipe; override what the test is about.
+ * It leaves `origin` and `excluded` out, as a client older than them does.
+ */
 export function itemData(
   recipe: { uid: string; name: string },
   overrides: Record<string, unknown> = {},
@@ -128,6 +133,25 @@ export function itemData(
     ...overrides,
   };
 }
+
+/** A product added by hand while reviewing the pantry: no recipe behind it. */
+export const manualItemData = (
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> & { uid: string } => ({
+  uid: uuid(),
+  ingredientUid: uuid(),
+  ingredientName: 'Pimienta',
+  quantity: { num: 50, den: 1 },
+  unitUid: uuid(),
+  unitName: 'Gramo',
+  storeUid: null,
+  storeName: null,
+  origin: 'manual',
+  excluded: false,
+  sources: [],
+  sortOrder: 0,
+  ...overrides,
+});
 
 export const listData = (
   planUid: string,

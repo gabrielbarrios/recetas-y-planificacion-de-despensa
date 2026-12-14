@@ -299,7 +299,10 @@ export class SessionManager {
       stores,
       username: user.username,
     });
-    shoppingLists = new ShoppingListsRepository(shared);
+    shoppingLists = new ShoppingListsRepository({
+      ...shared,
+      catalog: { ingredients, units, stores },
+    });
     const plans = new PlansRepository({ ...shared, shoppingLists });
     const planDrafts = new PlanDraftsRepository({ store });
     const conflicts = new ConflictResolver({

@@ -37,6 +37,7 @@ import {
   feedByUid,
   itemData,
   listData,
+  manualItemData,
   mark,
   patchItem,
   putList,
@@ -380,6 +381,26 @@ describe('validation of a list', () => {
       ['items.0.sources'],
     ],
     [
+      'a product of the recipes that says so and has no origin',
+      (plan) => listData(plan, [item({ origin: 'recipes', sources: [] })]),
+      ['items.0.sources'],
+    ],
+    [
+      'a product added by hand that carries recipe origins',
+      (plan) => listData(plan, [manualItemData({ sources: [source(kitchen.recipe)] })]),
+      ['items.0.sources'],
+    ],
+    [
+      'an unknown origin',
+      (plan) => listData(plan, [item({ origin: 'pantry' })]),
+      ['items.0.origin'],
+    ],
+    [
+      'an exclusion that is not a boolean',
+      (plan) => listData(plan, [item({ excluded: 'yes' })]),
+      ['items.0.excluded'],
+    ],
+    [
       'a product without ingredient name',
       (plan) => listData(plan, [item({ ingredientName: '   ' })]),
       ['items.0.ingredientName'],
@@ -527,6 +548,206 @@ describe('the plan and the recipes a list points at', () => {
 
     expect(response.status).toBe(201);
     expect(response.body.data.items[0]?.quantity).toEqual({ num: 99, den: 1 });
+  });
+});
+
+describe('reviewing the pantry: products added by hand and excluded ones', () => {
+  it('creates a list with a product added by hand and an excluded one', async () => {
+    const plan = await newPlan();
+    const oil = item({ ingredientName: 'Aceite', excluded: true, sortOrder: 0 });
+    const pepper = manualItemData({ sortOrder: 1 });
+    const before = await lastSeq(shopper.jwt);
+
+    const response = await putList(shopper.jwt, listData(plan.uid, [oil, pepper]));
+
+    expect(response.status).toBe(201);
+    const list = response.body.data;
+    expect(() => shoppingListWithItemsSchema.strict().parse(list)).not.toThrow();
+    for (const product of list.items) expect(Object.keys(product).sort()).toEqual(ITEM_KEYS);
+    expect(list.items[0]).toMatchObject({
+      uid: oil.uid,
+      origin: 'recipes',
+      excluded: true,
+      sources: [source(kitchen.recipe)],
+    });
+    expect(list.items[1]).toMatchObject({
+      uid: pepper.uid,
+      ingredientName: 'Pimienta',
+      quantity: { num: 50, den: 1 },
+      unitName: 'Gramo',
+      origin: 'manual',
+      excluded: false,
+      sources: [],
+      version: 1,
+    });
+
+    // Both travel in the feed as the write returned them.
+    expect(await lastSeq(shopper.jwt)).toBe(before + 3);
+    const feed = await feedByUid(shopper.jwt, before);
+    expect(feed.get(oil.uid)?.record).toEqual(list.items[0]);
+    expect(feed.get(pepper.uid)?.record).toEqual(list.items[1]);
+  });
+
+  it('a client that does not send the new fields gets a product of the recipes, not excluded', async () => {
+    const plan = await newPlan();
+    const product = item();
+    expect(product).not.toHaveProperty('origin');
+    expect(product).not.toHaveProperty('excluded');
+
+    const list = await createList(shopper.jwt, plan.uid, [product]);
+
+    expect(list.items[0]).toMatchObject({ origin: 'recipes', excluded: false });
+  });
+
+  it('excluding and including a product again are new versions that travel in the feed', async () => {
+    const plan = await newPlan();
+    const oil = item({ ingredientName: 'Aceite', excluded: false });
+    const rice = item({ sortOrder: 1 });
+    const list = await createList(shopper.jwt, plan.uid, [oil, rice]);
+
+    const regenerate = async (baseVersion: number, excluded: boolean) => {
+      const cursor = await lastSeq(shopper.jwt);
+      const response = await putList(
+        shopper.jwt,
+        listData(plan.uid, [{ ...oil, excluded }, rice]),
+        { uid: list.uid, baseVersion },
+      );
+      expect(response.status).toBe(200);
+      const { changes } = await allChanges(shopper.jwt, 200, cursor);
+      return { items: response.body.data.items, changes };
+    };
+
+    const excluded = await regenerate(1, true);
+    expect(excluded.items[0]).toMatchObject({ uid: oil.uid, excluded: true, version: 2 });
+    // The other product did not change: same record, no entry in the feed.
+    expect(excluded.items[1]).toEqual(list.items[1]);
+    expect(excluded.changes.map((change) => change.uid).sort()).toEqual([list.uid, oil.uid].sort());
+    expect(excluded.changes.find((change) => change.uid === oil.uid)?.record).toEqual(
+      excluded.items[0],
+    );
+
+    // Sending the same exclusion again writes no product.
+    const same = await regenerate(2, true);
+    expect(same.items[0]).toEqual(excluded.items[0]);
+    expect(same.changes.map((change) => change.uid)).toEqual([list.uid]);
+
+    const included = await regenerate(3, false);
+    expect(included.items[0]).toMatchObject({ excluded: false, version: 3 });
+    expect(included.changes.find((change) => change.uid === oil.uid)?.record).toEqual(
+      included.items[0],
+    );
+  });
+
+  it('adding a product by hand to a list, or turning one into it, writes only that product', async () => {
+    const plan = await newPlan();
+    const rice = item();
+    const salt = item({ ingredientName: 'Sal', sortOrder: 1 });
+    const list = await createList(shopper.jwt, plan.uid, [rice, salt]);
+    const cursor = await lastSeq(shopper.jwt);
+
+    const pepper = manualItemData({ sortOrder: 2 });
+    const response = await putList(
+      shopper.jwt,
+      listData(plan.uid, [rice, { ...salt, origin: 'manual', sources: [] }, pepper]),
+      { uid: list.uid, baseVersion: 1 },
+    );
+
+    expect(response.status).toBe(200);
+    const items = response.body.data.items;
+    expect(items[0]).toEqual(list.items[0]);
+    expect(items[1]).toMatchObject({ uid: salt.uid, origin: 'manual', sources: [], version: 2 });
+    expect(items[2]).toMatchObject({ uid: pepper.uid, origin: 'manual', version: 1 });
+    const { changes } = await allChanges(shopper.jwt, 200, cursor);
+    expect(changes.map((change) => change.uid).sort()).toEqual(
+      [list.uid, salt.uid, pepper.uid].sort(),
+    );
+
+    // A regeneration that keeps the product added by hand leaves it untouched.
+    const again = await putList(
+      shopper.jwt,
+      listData(plan.uid, [rice, { ...salt, origin: 'manual', sources: [] }, pepper]),
+      { uid: list.uid, baseVersion: 2 },
+    );
+    expect(again.body.data.items).toEqual(items);
+  });
+
+  it('a client that does not send the new fields puts an excluded product back in', async () => {
+    const plan = await newPlan();
+    const oil = item({ excluded: true });
+    const list = await createList(shopper.jwt, plan.uid, [oil]);
+    const { excluded: _ignored, ...withoutFields } = oil;
+
+    const response = await putList(shopper.jwt, listData(plan.uid, [withoutFields]), {
+      uid: list.uid,
+      baseVersion: 1,
+    });
+
+    // The list is replaced as sent: a missing field takes its default.
+    expect(response.status).toBe(200);
+    expect(response.body.data.items[0]).toMatchObject({ excluded: false, version: 2 });
+  });
+
+  it('the plan rule applies to products of the recipes, not to the ones added by hand', async () => {
+    const plan = await newPlan();
+    const outside = await createRecipe(shopper.jwt, { name: 'Receta que no está en el plan' });
+    const cursor = await lastSeq(shopper.jwt);
+
+    const response = await putList(
+      shopper.jwt,
+      listData(plan.uid, [
+        manualItemData({ sortOrder: 0 }),
+        item({ sortOrder: 1, origin: 'recipes', sources: [source(outside)] }),
+        item({ sortOrder: 2, excluded: true, sources: [source(outside)] }),
+      ]),
+    );
+
+    expectError(response, 422, 'REFERENCE_NOT_FOUND');
+    expect(detailPaths(response)).toEqual([
+      'items.1.sources.0.recipeUid',
+      'items.2.sources.0.recipeUid',
+    ]);
+    expect(await lastSeq(shopper.jwt)).toBe(cursor);
+
+    // Without the foreign origins the same list is accepted.
+    const accepted = await putList(
+      shopper.jwt,
+      listData(plan.uid, [manualItemData(), item({ sortOrder: 1, excluded: true })]),
+    );
+    expect(accepted.status).toBe(201);
+  });
+
+  it('a product added by hand is marked with PATCH like any other', async () => {
+    const plan = await newPlan();
+    const pepper = manualItemData();
+    const list = await createList(shopper.jwt, plan.uid, [pepper]);
+
+    const response = await patchItem(shopper.jwt, pepper.uid, mark(true, 5));
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({
+      ...list.items[0],
+      checked: true,
+      checkedAt: at(5),
+      version: 2,
+      updatedAt: response.body.data.updatedAt,
+    });
+    expect(response.body.data).toMatchObject({ origin: 'manual', sources: [] });
+  });
+
+  it('an excluded product can still be marked; it stays excluded', async () => {
+    const plan = await newPlan();
+    const oil = item({ excluded: true });
+    await createList(shopper.jwt, plan.uid, [oil]);
+
+    const response = await patchItem(shopper.jwt, oil.uid, mark(true, 5));
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({
+      excluded: true,
+      checked: true,
+      checkedAt: at(5),
+      version: 2,
+    });
   });
 });
 
@@ -1023,6 +1244,34 @@ describe('permissions of lists and products', () => {
     const theirs = await feedByUid(other.jwt);
     expect(theirs.has(response.uid)).toBe(false);
     expect(theirs.has(product.uid)).toBe(false);
+  });
+
+  it('a product added by hand by another user is out of reach like any other', async () => {
+    const theirs = await createKitchen(other.jwt);
+    const secret = manualItemData({ ingredientName: 'Trufa escondida' });
+    const theirList = await createList(other.jwt, theirs.plan.uid, [secret]);
+    const plan = await newPlan();
+    const cursor = await lastSeq(shopper.jwt);
+    const theirCursor = await lastSeq(other.jwt);
+
+    const marked = await patchItem(shopper.jwt, secret.uid, mark(true, 500));
+    const missing = await patchItem(shopper.jwt, uuid(), mark(true, 500));
+    const hijacked = await putList(
+      shopper.jwt,
+      listData(plan.uid, [manualItemData({ uid: secret.uid, ingredientName: 'Robado' })]),
+    );
+
+    expectError(marked, 404, 'NOT_FOUND');
+    expect(marked.body).toEqual(missing.body);
+    expectError(hijacked, 422, 'VALIDATION_ERROR');
+    expect(detailPaths(hijacked)).toEqual(['items.0.uid']);
+    for (const response of [marked, hijacked]) expect(response.text).not.toContain('Trufa');
+
+    // Nothing moved on either side, and it never reaches the other feed.
+    expect(await lastSeq(shopper.jwt)).toBe(cursor);
+    expect(await lastSeq(other.jwt)).toBe(theirCursor);
+    expect((await feedByUid(shopper.jwt)).has(secret.uid)).toBe(false);
+    expect((await feedByUid(other.jwt)).get(secret.uid)?.record).toEqual(theirList.items[0]);
   });
 
   it('lists and products have no read and no delete of their own', async () => {

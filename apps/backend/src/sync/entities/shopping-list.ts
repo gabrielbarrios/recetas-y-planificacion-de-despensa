@@ -44,9 +44,11 @@ async function findOwnLivePlan(ownerId: number, planUid: string): Promise<PlanHe
 }
 
 /**
- * Every origin of a product must be a recipe assigned to some meal of the
- * plan. The recipe itself is not loaded: the plan keeps the uid of a recipe
- * its owner later hid or deleted, and that recipe is still a valid origin.
+ * Every origin of a product of the recipes must be a recipe assigned to some
+ * meal of the plan. The recipe itself is not loaded: the plan keeps the uid
+ * of a recipe its owner later hid or deleted, and that recipe is still a
+ * valid origin. A product added by hand (`manual`) has no origins to check:
+ * the data schema already refuses one that carries any.
  */
 function sourceErrors(data: ShoppingListData, plan: PlanHead): ApiErrorDetail[] {
   const planned = new Set(
@@ -54,6 +56,7 @@ function sourceErrors(data: ShoppingListData, plan: PlanHead): ApiErrorDetail[] 
   );
   const details: ApiErrorDetail[] = [];
   for (const [itemIndex, item] of data.items.entries()) {
+    if (item.origin !== 'recipes') continue;
     for (const [sourceIndex, source] of item.sources.entries()) {
       if (planned.has(source.recipeUid)) continue;
       details.push({

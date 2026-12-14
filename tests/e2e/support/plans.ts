@@ -58,3 +58,17 @@ export async function serverPlans(user: ApiUser): Promise<Plan[]> {
     .filter((change) => change.entity === 'pantry-plan' && change.record)
     .map((change) => change.record as unknown as Plan);
 }
+
+/**
+ * Presses "Aceptar plan": the plan is saved and the pantry review opens.
+ * With `openPlan`, follows its back link to the plan detail.
+ */
+export async function acceptPlan(page: Page, name: string, openPlan = false): Promise<void> {
+  await page.getByRole('button', { name: 'Aceptar plan' }).click();
+  await expect(h1(page, 'Revisa tu despensa')).toBeVisible();
+  await expect(page).toHaveURL(/\/despensa\/revisar\/\?id=[0-9a-f-]{36}&nuevo=1$/);
+  if (openPlan) {
+    await page.getByRole('link', { name, exact: true }).click();
+    await expect(h1(page, name)).toBeVisible();
+  }
+}

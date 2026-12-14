@@ -197,7 +197,8 @@ function PlanDetail({ plan, recipes, mealTypeNames, onLeaving }: PlanDetailProps
                     </h2>
                     <p className="max-w-[65ch] text-sm text-fg-muted">
                       Toca una receta para verla. Para cambiar la de un espacio, búscala por nombre
-                      o genera otra al azar; el cambio se guarda al momento.
+                      o genera otra al azar. También puedes agregar o quitar comidas de un día. Cada
+                      cambio se guarda al momento y actualiza la lista de compras.
                     </p>
                     {gone > 0 ? (
                       <Alert variant="info" announce="none">
@@ -217,6 +218,12 @@ function PlanDetail({ plan, recipes, mealTypeNames, onLeaving }: PlanDetailProps
                       today={today}
                       onChange={async (slot, recipeUid) => {
                         await plans.setMeal(plan.uid, slot, recipeUid);
+                      }}
+                      onAdd={async (slot, recipeUid) => {
+                        await plans.addMeal(plan.uid, slot, recipeUid);
+                      }}
+                      onRemove={async (slot) => {
+                        await plans.removeMeal(plan.uid, slot);
                       }}
                     />
                   </section>

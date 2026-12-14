@@ -1,23 +1,27 @@
 'use client';
 
 import {
+  addPlanSlot,
+  canRemovePlanSlot,
   formatDayName,
   formatPlanRange,
   formatShortDay,
   hasSlotAlternative,
   listPlanDates,
-  planSlots,
+  missingMealTypes,
   replacePlanSlot,
+  sortPlanMeals,
   type GeneratedMeal,
   type PlanGeneratorFilters,
   type PlanSlot,
 } from '@despensa/shared';
-import { ChevronDown, CircleAlert, Search, Shuffle } from 'lucide-react';
+import { ChevronDown, CircleAlert, CircleMinus, Plus, Search, Shuffle } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Badge,
   Button,
+  Dialog,
   IconButton,
   cx,
   plural,
@@ -27,7 +31,16 @@ import {
 } from '@/components/ui';
 import { useRecipeImageSources, type LibraryRecipe } from '@/data';
 import { cardColorIndex } from '../recipes/recipe-card';
-import { capitalize, mealTypeName, slotLabel, type MealTypeNames } from './plan-text';
+import {
+  addMealLabel,
+  addSlotLabel,
+  capitalize,
+  hasPlanFilters,
+  mealTypeName,
+  removeSlotLabel,
+  slotLabel,
+  type MealTypeNames,
+} from './plan-text';
 import { RecipePickerDialog } from './recipe-picker-dialog';
 
 /** A slot as the grid receives it; `recipeName` is the copy kept by an accepted plan. */
@@ -39,9 +52,15 @@ export interface PlanGridMeal extends PlanSlot {
 export interface PlanGridProps {
   startDate: string;
   endDate: string;
-  /** Meal type keys of the plan, in its order. */
+  /** Meal type keys of the plan, in its order: the columns of the table. */
   mealTypes: readonly string[];
+  /** Every meal type of the catalog, in catalog order: what "Agregar comida" offers. */
   mealTypeNames: MealTypeNames;
+  /**
+   * The slots of the plan, each with what it holds. A day without an entry
+   * for a meal type does not have that meal (it was removed, or never added);
+   * an entry with `recipeUid: null` is a slot "Sin receta".
+   */
   meals: readonly PlanGridMeal[];
   /** The recipes the user can plan with: own and saved ones still available. */
   recipes: readonly LibraryRecipe[];
@@ -51,6 +70,10 @@ export interface PlanGridProps {
   today: string;
   /** Puts a recipe (or none) in one slot. May reject: the grid tells the user. */
   onChange: (slot: PlanSlot, recipeUid: string | null) => void | Promise<void>;
+  /** Adds a slot the plan did not have, with the recipe the grid chose (or none). */
+  onAdd: (slot: PlanSlot, recipeUid: string | null) => void | Promise<void>;
+  /** Takes a slot out of the plan. Never asked for the last one. */
+  onRemove: (slot: PlanSlot) => void | Promise<void>;
 }
 
 const THUMBNAILS = [
@@ -79,8 +102,12 @@ interface SlotProps {
   view: SlotView;
   imageUrl: string | null;
   compact: boolean;
+  /** «Quitar postre del viernes 11 de diciembre». */
+  removeLabel: string;
+  canRemove: boolean;
   onSearch: () => void;
   onShuffle: () => void;
+  onRemove: () => void;
 }
 
 function Thumbnail({ view, imageUrl }: { view: SlotView; imageUrl: string | null }) {
@@ -124,7 +151,16 @@ function Thumbnail({ view, imageUrl }: { view: SlotView; imageUrl: string | null
 }
 
 /** One slot: what it holds and its two actions (DESIGN_SYSTEM §6.3). */
-function Slot({ view, imageUrl, compact, onSearch, onShuffle }: SlotProps) {
+function Slot({
+  view,
+  imageUrl,
+  compact,
+  removeLabel,
+  canRemove,
+  onSearch,
+  onShuffle,
+  onRemove,
+}: SlotProps) {
   const { recipe, recipeUid, savedName, label } = view;
   const size = compact ? 'sm' : 'md';
 
@@ -153,12 +189,13 @@ function Slot({ view, imageUrl, compact, onSearch, onShuffle }: SlotProps) {
           )}
         </div>
       </div>
-      {/* The same two buttons whatever the slot holds, so focus stays put when it changes. */}
+      {/* The same buttons whatever the slot holds, so focus stays put when it changes. */}
       <div className={cx('flex shrink-0', compact ? 'gap-2' : 'gap-1')}>
         <IconButton
           size={size}
           label={`Buscar receta para ${label}`}
           icon={<Search aria-hidden="true" size={20} />}
+          data-slot-search={slotKey(view.slot)}
           onPress={onSearch}
         />
         <IconButton
@@ -168,6 +205,15 @@ function Slot({ view, imageUrl, compact, onSearch, onShuffle }: SlotProps) {
           isDisabled={!view.canShuffle}
           onPress={onShuffle}
         />
+        <IconButton
+          size={size}
+          label={removeLabel}
+          tone="destructive"
+          icon={<CircleMinus aria-hidden="true" size={20} />}
+          // The plan keeps at least one meal.
+          isDisabled={!canRemove}
+          onPress={onRemove}
+        />
       </div>
     </div>
   );
@@ -175,10 +221,12 @@ function Slot({ view, imageUrl, compact, onSearch, onShuffle }: SlotProps) {
 
 /**
  * The meals of a plan, day by day (DESIGN_SYSTEM §6.3). From 768 px a real
- * table: days are rows, meal types are columns, each with its header. Below
- * that, one block per day with its meals as a list; the page never scrolls
- * sideways. Every slot has "Buscar una receta" and "Generar otra", named after
- * its day and meal type, and each change is announced.
+ * table: days are rows, meal types are columns, each with its header; a day
+ * without one of them shows an "Agregar" cell. Below that, one block per day
+ * with its meals as a list; the page never scrolls sideways. Every slot has
+ * "Buscar una receta", "Generar otra" and "Quitar", named after its day and
+ * meal type; every day has "Agregar comida". Each change is announced, and
+ * removing a slot can be undone from its notice.
  */
 export function PlanGrid({
   startDate,
@@ -190,51 +238,64 @@ export function PlanGrid({
   filters,
   today,
   onChange,
+  onAdd,
+  onRemove,
 }: PlanGridProps) {
   const isWide = useMediaQuery('(min-width: 48rem)');
   const { announce, region } = useAnnouncer();
   const [picking, setPicking] = useState<PlanSlot | null>(null);
   const [isPickerOpen, setPickerOpen] = useState(false);
+  const [addingTo, setAddingTo] = useState<string | null>(null);
+  /** Element to focus once the grid has drawn a change: a CSS selector. */
+  const [focusTarget, setFocusTarget] = useState<string | null>(null);
 
   const dates = useMemo(() => listPlanDates(startDate, endDate), [startDate, endDate]);
   const byUid = useMemo(() => new Map(recipes.map((recipe) => [recipe.uid, recipe])), [recipes]);
+  const catalogOrder = useMemo(() => [...mealTypeNames.keys()], [mealTypeNames]);
+  const columnOrder = useMemo(
+    () => [...mealTypes, ...catalogOrder.filter((key) => !mealTypes.includes(key))],
+    [mealTypes, catalogOrder],
+  );
 
-  /** Every slot of the plan, in order, with what it holds (missing ones are empty). */
-  const normalized = useMemo<PlanGridMeal[]>(() => {
-    const given = new Map(meals.map((meal) => [slotKey(meal), meal]));
-    return planSlots(dates, mealTypes).map(
-      (slot) => given.get(slotKey(slot)) ?? { ...slot, recipeUid: null },
-    );
-  }, [meals, dates, mealTypes]);
+  /** The slots of the plan inside its dates, day by day and in the order of its meal types. */
+  const normalized = useMemo<PlanGridMeal[]>(
+    () =>
+      sortPlanMeals(
+        meals.filter((meal) => meal.date >= startDate && meal.date <= endDate),
+        columnOrder,
+      ),
+    [meals, startDate, endDate, columnOrder],
+  );
+  const generated = useMemo<GeneratedMeal[]>(
+    () => normalized.map(({ date, mealType, recipeUid }) => ({ date, mealType, recipeUid })),
+    [normalized],
+  );
 
-  const views = useMemo(() => {
-    const generated: GeneratedMeal[] = normalized.map(({ date, mealType, recipeUid }) => ({
-      date,
-      mealType,
-      recipeUid,
-    }));
-    return new Map(
-      normalized.map((meal): [string, SlotView] => {
-        const slot = { date: meal.date, mealType: meal.mealType };
-        return [
-          slotKey(slot),
-          {
-            slot,
-            label: slotLabel(slot, mealTypeNames),
-            recipeUid: meal.recipeUid,
-            recipe: meal.recipeUid ? (byUid.get(meal.recipeUid) ?? null) : null,
-            savedName: meal.recipeName ?? null,
-            canShuffle: hasSlotAlternative({
-              meals: generated,
+  const views = useMemo(
+    () =>
+      new Map(
+        normalized.map((meal): [string, SlotView] => {
+          const slot = { date: meal.date, mealType: meal.mealType };
+          return [
+            slotKey(slot),
+            {
               slot,
-              candidates: recipes,
-              filters,
-            }),
-          },
-        ];
-      }),
-    );
-  }, [normalized, byUid, recipes, filters, mealTypeNames]);
+              label: slotLabel(slot, mealTypeNames),
+              recipeUid: meal.recipeUid,
+              recipe: meal.recipeUid ? (byUid.get(meal.recipeUid) ?? null) : null,
+              savedName: meal.recipeName ?? null,
+              canShuffle: hasSlotAlternative({
+                meals: generated,
+                slot,
+                candidates: recipes,
+                filters,
+              }),
+            },
+          ];
+        }),
+      ),
+    [normalized, generated, byUid, recipes, filters, mealTypeNames],
+  );
 
   const planned = useMemo(
     () =>
@@ -245,6 +306,12 @@ export function PlanGrid({
   );
   const images = useRecipeImageSources(planned);
   const usedUids = useMemo(() => new Set(planned.map((recipe) => recipe.uid)), [planned]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    document.querySelector<HTMLElement>(focusTarget)?.focus();
+    setFocusTarget(null);
+  }, [focusTarget, normalized]);
 
   const apply = async (slot: PlanSlot, recipeUid: string | null, message: string) => {
     try {
@@ -261,7 +328,7 @@ export function PlanGrid({
   const shuffle = (slot: PlanSlot) => {
     const label = slotLabel(slot, mealTypeNames);
     const result = replacePlanSlot({
-      meals: normalized.map(({ date, mealType, recipeUid }) => ({ date, mealType, recipeUid })),
+      meals: generated,
       slot,
       candidates: recipes,
       filters,
@@ -280,22 +347,106 @@ export function PlanGrid({
     );
   };
 
-  const slotOf = (date: string, mealType: string): SlotView =>
-    views.get(slotKey({ date, mealType })) as SlotView;
+  /** "Agregar comida": the new slot gets a recipe the way "Generar otra" picks one. */
+  const add = async (slot: PlanSlot) => {
+    const label = slotLabel(slot, mealTypeNames);
+    const result = addPlanSlot({
+      meals: generated,
+      slot,
+      mealTypeOrder: columnOrder,
+      candidates: recipes,
+      filters,
+    });
+    if (!result.added) return;
+    try {
+      await onAdd(slot, result.recipeUid);
+    } catch {
+      showToast({
+        variant: 'error',
+        message: 'No pudimos agregar esa comida. Inténtalo de nuevo en un momento.',
+      });
+      return;
+    }
+    const name = result.recipeUid ? (byUid.get(result.recipeUid)?.name ?? '') : null;
+    announce(
+      name === null
+        ? `Se agregó ${label}, sin receta: no hay recetas de ese tipo${hasPlanFilters(filters) ? ' que cumplan los filtros' : ''}`
+        : result.repeated
+          ? `Se agregó ${label} con ${name}. Ya no quedan recetas sin usar, así que se repite en el plan.`
+          : `Se agregó ${label} con ${name}`,
+    );
+    setFocusTarget(`[data-slot-search="${slotKey(slot)}"]`);
+  };
+
+  /** "Quitar", with "Deshacer" in its notice instead of a confirmation. */
+  const remove = async (view: SlotView) => {
+    const { slot, recipeUid } = view;
+    try {
+      await onRemove(slot);
+    } catch {
+      showToast({
+        variant: 'error',
+        message: 'No pudimos quitar esa comida. Inténtalo de nuevo en un momento.',
+      });
+      return;
+    }
+    setFocusTarget(`[data-add-meal="${slot.date}"]`);
+    const removedText = removeSlotLabel(slot, mealTypeNames).replace(/^Quitar /, '');
+    showToast({
+      variant: 'info',
+      message: `Se quitó ${removedText}`,
+      action: {
+        label: 'Deshacer',
+        onAction: () => {
+          void Promise.resolve(onAdd(slot, recipeUid))
+            .then(() => announce(`Se volvió a agregar ${view.label}`))
+            .catch(() =>
+              showToast({
+                variant: 'error',
+                message: 'No pudimos volver a agregar esa comida. Inténtalo de nuevo.',
+              }),
+            );
+        },
+      },
+    });
+  };
+
+  const canRemove = normalized.length > 1;
+  const slotOf = (date: string, mealType: string): SlotView | undefined =>
+    views.get(slotKey({ date, mealType }));
+  const missingOn = (date: string) => missingMealTypes(normalized, date, catalogOrder);
   const renderSlot = (view: SlotView, compact: boolean) => (
     <Slot
       view={view}
       compact={compact}
       imageUrl={view.recipe ? (images.get(view.recipe.uid) ?? null) : null}
+      removeLabel={removeSlotLabel(view.slot, mealTypeNames)}
+      canRemove={canRemove && canRemovePlanSlot(normalized, view.slot)}
       onSearch={() => {
         setPicking(view.slot);
         setPickerOpen(true);
       }}
       onShuffle={() => shuffle(view.slot)}
+      onRemove={() => void remove(view)}
     />
   );
+  const renderAddMeal = (date: string, compact: boolean) =>
+    missingOn(date).length > 0 ? (
+      <Button
+        variant={compact ? 'link' : 'ghost'}
+        size="sm"
+        icon={compact ? undefined : <Plus aria-hidden="true" size={16} />}
+        aria-label={addMealLabel(date)}
+        data-add-meal={date}
+        onPress={() => setAddingTo(date)}
+        className={compact ? 'mt-2 text-left text-sm whitespace-normal' : 'self-start'}
+      >
+        Agregar comida
+      </Button>
+    ) : null;
 
   const pickingView = picking ? views.get(slotKey(picking)) : undefined;
+  const addingOptions = addingTo ? missingOn(addingTo) : [];
 
   return (
     <div>
@@ -342,12 +493,32 @@ export function PlanGrid({
                         Hoy
                       </Badge>
                     ) : null}
+                    <span className="block font-normal">{renderAddMeal(date, true)}</span>
                   </th>
-                  {mealTypes.map((key) => (
-                    <td key={key} className="min-w-42 border-l border-line p-3 align-top">
-                      {renderSlot(slotOf(date, key), true)}
-                    </td>
-                  ))}
+                  {mealTypes.map((key) => {
+                    const view = slotOf(date, key);
+                    return (
+                      <td key={key} className="min-w-42 border-l border-line p-3 align-top">
+                        {view ? (
+                          renderSlot(view, true)
+                        ) : (
+                          // The day does not have this meal: a dashed cell to add it.
+                          <div className="flex min-h-12 items-center rounded-sm border border-dashed border-control px-2">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              icon={<Plus aria-hidden="true" size={16} />}
+                              aria-label={addSlotLabel({ date, mealType: key }, mealTypeNames)}
+                              data-add-slot={slotKey({ date, mealType: key })}
+                              onPress={() => void add({ date, mealType: key })}
+                            >
+                              Agregar
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -361,6 +532,7 @@ export function PlanGrid({
           today={today}
           slotOf={slotOf}
           renderSlot={(view) => renderSlot(view, false)}
+          renderAddMeal={(date) => renderAddMeal(date, false)}
         />
       )}
 
@@ -381,6 +553,36 @@ export function PlanGrid({
           if (pickingView) void apply(pickingView.slot, null, `${pickingView.label}: quedó vacío`);
         }}
       />
+
+      <Dialog
+        isOpen={addingTo !== null && addingOptions.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setAddingTo(null);
+        }}
+        title={addingTo ? addMealLabel(addingTo) : ''}
+      >
+        <p className="text-sm text-fg-muted">
+          Elige el tipo de comida. Le pondremos una receta al azar que cumpla los filtros del plan;
+          después puedes cambiarla.
+        </p>
+        <ul aria-label="Tipos de comida" className="mt-3 flex flex-col gap-2">
+          {addingOptions.map((key) => (
+            <li key={key}>
+              <Button
+                variant="secondary"
+                fullWidth
+                onPress={() => {
+                  const date = addingTo;
+                  setAddingTo(null);
+                  if (date) void add({ date, mealType: key });
+                }}
+              >
+                {mealTypeName(mealTypeNames, key)}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </Dialog>
     </div>
   );
 }
@@ -390,15 +592,25 @@ interface AgendaProps {
   mealTypes: readonly string[];
   mealTypeNames: MealTypeNames;
   today: string;
-  slotOf: (date: string, mealType: string) => SlotView;
+  /** Undefined when the day does not have that meal. */
+  slotOf: (date: string, mealType: string) => SlotView | undefined;
   renderSlot: (view: SlotView) => ReactNode;
+  renderAddMeal: (date: string) => ReactNode;
 }
 
 /** Plans longer than this start with one day open (DESIGN_SYSTEM §6.3). */
 const ALL_OPEN_UP_TO = 7;
 
 /** Narrow screens: one block per day, its meals as a list. */
-function Agenda({ dates, mealTypes, mealTypeNames, today, slotOf, renderSlot }: AgendaProps) {
+function Agenda({
+  dates,
+  mealTypes,
+  mealTypeNames,
+  today,
+  slotOf,
+  renderSlot,
+  renderAddMeal,
+}: AgendaProps) {
   const collapsible = dates.length > ALL_OPEN_UP_TO;
   const [open, setOpen] = useState<ReadonlySet<string>>(() => {
     if (!collapsible) return new Set(dates);
@@ -431,7 +643,8 @@ function Agenda({ dates, mealTypes, mealTypeNames, today, slotOf, renderSlot }: 
       ) : null}
       {dates.map((date) => {
         const expanded = isOpen(date);
-        const filled = mealTypes.filter((key) => slotOf(date, key).recipeUid !== null).length;
+        const dayViews = mealTypes.flatMap((key) => slotOf(date, key) ?? []);
+        const filled = dayViews.filter((view) => view.recipeUid !== null).length;
         const heading = capitalize(formatDayName(date));
         const panelId = `plan-day-${date}`;
         return (
@@ -457,7 +670,7 @@ function Agenda({ dates, mealTypes, mealTypeNames, today, slotOf, renderSlot }: 
                     {date === today ? <span className="sr-only">, hoy</span> : null}
                   </span>
                   <span className="flex shrink-0 items-center gap-2 font-sans text-sm font-normal text-fg-muted">
-                    {filled} de {plural(mealTypes.length, 'comida', 'comidas')}
+                    {filled} de {plural(dayViews.length, 'comida', 'comidas')}
                     <ChevronDown
                       aria-hidden="true"
                       size={20}
@@ -475,21 +688,30 @@ function Agenda({ dates, mealTypes, mealTypeNames, today, slotOf, renderSlot }: 
                 </span>
               )}
             </h3>
-            <ul id={panelId} hidden={!expanded} className="border-t border-line">
-              {mealTypes.map((key) => {
-                const view = slotOf(date, key);
-                return (
-                  <li key={key} className="border-b border-line px-4 py-3 last:border-b-0">
-                    <div role="group" aria-label={view.label} className="flex flex-col gap-1.5">
-                      <p className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
-                        {mealTypeName(mealTypeNames, key)}
-                      </p>
-                      {renderSlot(view)}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+            <div id={panelId} hidden={!expanded} className="border-t border-line">
+              {dayViews.length > 0 ? (
+                <ul>
+                  {dayViews.map((view) => (
+                    <li
+                      key={view.slot.mealType}
+                      className="border-b border-line px-4 py-3 last:border-b-0"
+                    >
+                      <div role="group" aria-label={view.label} className="flex flex-col gap-1.5">
+                        <p className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
+                          {mealTypeName(mealTypeNames, view.slot.mealType)}
+                        </p>
+                        {renderSlot(view)}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="px-4 pt-3 text-base text-fg-muted">Sin comidas este día.</p>
+              )}
+              <div className="border-t border-line px-4 py-2 empty:hidden">
+                {renderAddMeal(date)}
+              </div>
+            </div>
           </section>
         );
       })}

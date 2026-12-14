@@ -7,6 +7,7 @@ import { unique } from '../support/ids';
 import { apiUser, expect, expectInApp, expectNoAxeViolations, h1, test } from './support/app';
 import { expectNoHorizontalOverflow } from './support/recipes';
 import {
+  acceptPlan,
   configurePlan,
   openNewPlan,
   reviewHeading,
@@ -55,6 +56,9 @@ test.describe('axe and keyboard: pantry plans', () => {
 
     await page.getByRole('button', { name: 'Aceptar plan' }).focus();
     await page.keyboard.press('Enter');
+    await expect(h1(page, 'Revisa tu despensa')).toBeVisible();
+    await expectNoAxeViolations(page, 'pantry review after accepting');
+    await page.getByRole('link', { name, exact: true }).click();
     await expect(h1(page, name)).toBeVisible();
     await expectNoAxeViolations(page, 'plan detail');
 
@@ -85,7 +89,9 @@ test.describe('axe and keyboard: pantry plans', () => {
     await configurePlan(page, { type: 'Una semana', mealTypes: ['Comida', 'Cena'], name });
     await expect(reviewHeading(page)).toBeVisible();
     await expectNoHorizontalOverflow(page, 'new plan, review');
-    await page.getByRole('button', { name: 'Aceptar plan' }).click();
+    await acceptPlan(page, name);
+    await expectNoHorizontalOverflow(page, 'pantry review');
+    await page.getByRole('link', { name, exact: true }).click();
     await expect(h1(page, name)).toBeVisible();
     await expectNoHorizontalOverflow(page, 'plan detail');
     await page.goto('/despensa/');

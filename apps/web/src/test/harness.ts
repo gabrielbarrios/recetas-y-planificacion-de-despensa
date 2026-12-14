@@ -59,14 +59,18 @@ export function createTestWorkspace(
   const databaseName = options.databaseName ?? `despensa-test-${Date.now()}-${counter}`;
   const store: LocalStore = options.store ?? new DexieLocalStore(databaseName);
   const onLocalChange = () => undefined;
-  const shoppingLists = new ShoppingListsRepository({ store, onLocalChange });
+  const stores = new StoresRepository({ store, onLocalChange });
+  const ingredients = new IngredientsRepository({ store, onLocalChange });
+  const units = new UnitsRepository({ store, onLocalChange });
+  const shoppingLists = new ShoppingListsRepository({
+    store,
+    onLocalChange,
+    catalog: { ingredients, units, stores },
+  });
   const engine = new SyncEngine(store, createHttpSyncTransport(api), {
     resolveConflict: shoppingLists.resolveConflict,
   });
   const catalog = new CatalogService({ store, api, now: options.now });
-  const stores = new StoresRepository({ store, onLocalChange });
-  const ingredients = new IngredientsRepository({ store, onLocalChange });
-  const units = new UnitsRepository({ store, onLocalChange });
   const recipes = new RecipesRepository({
     store,
     onLocalChange,

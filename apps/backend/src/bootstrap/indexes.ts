@@ -189,7 +189,36 @@ const CHECKS: CheckDefinition[] = [
     table: SHOPPING_LIST_ITEMS_TABLE,
     expression: 'quantity_num > 0 AND quantity_den > 0',
   },
+  // Two origins, and a product added by hand carries no recipe origin. A null
+  // passes on purpose: during a rolling deploy the previous release still
+  // inserts products without the column, and they are filled at next start
+  // (backfillShoppingItems) and read as `recipes` meanwhile.
+  {
+    name: 'shopping_list_items_origin_ck',
+    table: SHOPPING_LIST_ITEMS_TABLE,
+    expression: "origin IN ('recipes', 'manual') AND (origin <> 'manual' OR sources = '[]'::jsonb)",
+  },
 ];
+
+/**
+ * Gives a value to the columns that shopping list products gained after
+ * databases with data were deployed (docs/DATABASE.md §5): Strapi adds them
+ * empty and sets no column default. Every product written before then came
+ * from the recipes and was not excluded. Runs before the CHECK constraints
+ * are added; after the first start it matches no row.
+ */
+async function backfillShoppingItems(strapi: Core.Strapi, trx: SqlExecutor): Promise<void> {
+  const result = await trx.raw(
+    `UPDATE ${SHOPPING_LIST_ITEMS_TABLE}
+        SET origin = COALESCE(origin, 'recipes'), excluded = COALESCE(excluded, false)
+      WHERE origin IS NULL OR excluded IS NULL`,
+  );
+  // pg reports the rows an UPDATE touched in rowCount.
+  const filled = Number((result as { rowCount?: number | null }).rowCount ?? 0);
+  if (filled > 0) {
+    strapi.log.info(`Shopping list products: filled origin and excluded on ${filled} rows`);
+  }
+}
 
 /**
  * Installs a PostgreSQL extension if the database role may do so. A role
@@ -252,6 +281,8 @@ export async function ensureIndexes(strapi: Core.Strapi): Promise<void> {
         `CREATE ${unique}INDEX IF NOT EXISTS ${index.name} ON ${index.table}${using} (${index.columns})${where}`,
       );
     }
+
+    await backfillShoppingItems(strapi, trx);
 
     for (const check of CHECKS) {
       // PostgreSQL has no ADD CONSTRAINT IF NOT EXISTS.

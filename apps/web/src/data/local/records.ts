@@ -138,6 +138,12 @@ export interface PlanDraft {
   config: PlanDraftConfig;
   /** Null until the plan has been generated. */
   meals: PlanDraftMeal[] | null;
+  /**
+   * Dates the meals were generated for. Days may lose all their meals in the
+   * review, so the meals alone do not say it. Missing in drafts saved before
+   * slots could be added or removed.
+   */
+  mealsFor?: { startDate: PlanDate; endDate: PlanDate } | null;
   /** Where the user was: the review opens again only when there are meals. */
   step: 'configure' | 'review';
   updatedAt: string;

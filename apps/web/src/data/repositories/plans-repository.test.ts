@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import { createTestWorkspace, draft, type TestWorkspace } from '@/test/harness';
 import type { LocalPlan } from '../local/records';
-import { PlanNotFoundError, PlanRecipesUnavailableError } from './plans-repository';
+import {
+  LastPlanMealError,
+  PlanNotFoundError,
+  PlanRecipesUnavailableError,
+} from './plans-repository';
 
 const NO_FILTERS = { durationMin: null, durationMax: null, difficulties: [], costs: [] };
 
@@ -239,5 +243,90 @@ describe('PlansRepository', () => {
     });
 
     expect(seen.map((plan) => plan.startDate)).toEqual(['2026-11-02', '2026-12-07', '2026-12-20']);
+  });
+
+  describe('slots added and removed', () => {
+    const lunchAndDinner = async () => {
+      const tacos = await ws.recipes.save(draft({ name: 'Tacos', mealTypes: ['comida'] }));
+      const sopa = await ws.recipes.save(draft({ name: 'Sopa', mealTypes: ['cena'] }));
+      const plan = await ws.plans.accept(
+        dayPlan([
+          { date: '2026-12-07', mealType: 'comida', recipeUid: tacos.uid },
+          { date: '2026-12-07', mealType: 'cena', recipeUid: sopa.uid },
+        ]),
+      );
+      return { tacos, sopa, plan };
+    };
+
+    it('adding a meal type the plan did not have makes it part of the plan, in catalog order', async () => {
+      const { plan } = await lunchAndDinner();
+      const flan = await ws.recipes.save(draft({ name: 'Flan', mealTypes: ['postre'] }));
+
+      const updated = await ws.plans.addMeal(
+        plan.uid,
+        { date: '2026-12-07', mealType: 'postre' },
+        flan.uid,
+      );
+
+      expect(updated.mealTypes).toEqual(['comida', 'cena', 'postre']);
+      expect(updated.meals.map((meal) => [meal.mealType, meal.recipeName])).toEqual([
+        ['comida', 'Tacos'],
+        ['cena', 'Sopa'],
+        ['postre', 'Flan'],
+      ]);
+      // A breakfast goes before everything else of its day.
+      const morning = await ws.plans.addMeal(
+        plan.uid,
+        { date: '2026-12-07', mealType: 'desayuno' },
+        null,
+      );
+      expect(morning.mealTypes).toEqual(['desayuno', 'comida', 'cena', 'postre']);
+      expect(morning.meals[0]).toMatchObject({ mealType: 'desayuno', recipeUid: null });
+      // Every change is one queued write of the plan (compacted with its creation).
+      expect((await ws.outbox()).filter((op) => op.entity === 'pantry-plan')).toHaveLength(1);
+    });
+
+    it('removing a slot takes its meal type out when no day has it, and gives it back to undo', async () => {
+      const { plan, sopa } = await lunchAndDinner();
+
+      const { plan: updated, removed } = await ws.plans.removeMeal(plan.uid, {
+        date: '2026-12-07',
+        mealType: 'cena',
+      });
+
+      expect(removed).toMatchObject({ mealType: 'cena', recipeUid: sopa.uid, recipeName: 'Sopa' });
+      expect(updated.mealTypes).toEqual(['comida']);
+      expect(updated.meals.map((meal) => meal.mealType)).toEqual(['comida']);
+
+      const undone = await ws.plans.addMeal(
+        plan.uid,
+        { date: '2026-12-07', mealType: 'cena' },
+        removed?.recipeUid ?? null,
+      );
+      expect(undone.mealTypes).toEqual(['comida', 'cena']);
+      expect(undone.meals.map((meal) => meal.recipeName)).toEqual(['Tacos', 'Sopa']);
+    });
+
+    it('the last slot of a plan cannot be removed', async () => {
+      const { plan } = await lunchAndDinner();
+      await ws.plans.removeMeal(plan.uid, { date: '2026-12-07', mealType: 'cena' });
+
+      await expect(
+        ws.plans.removeMeal(plan.uid, { date: '2026-12-07', mealType: 'comida' }),
+      ).rejects.toBeInstanceOf(LastPlanMealError);
+      expect((await stored(plan.uid))?.meals).toHaveLength(1);
+    });
+
+    it('removing a slot the plan does not have changes nothing', async () => {
+      const { plan } = await lunchAndDinner();
+
+      const { removed, plan: same } = await ws.plans.removeMeal(plan.uid, {
+        date: '2026-12-07',
+        mealType: 'postre',
+      });
+
+      expect(removed).toBeNull();
+      expect(same.meals).toHaveLength(2);
+    });
   });
 });

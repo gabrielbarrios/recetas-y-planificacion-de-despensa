@@ -4,11 +4,15 @@ import { parseQuantity } from './quantity';
 import { SHOPPING_LIST_LIMITS } from './shopping-list';
 import {
   buildShoppingList,
+  combineShoppingChoices,
   describeShoppingItem,
   formatShoppingQuantity,
   groupShoppingItemsByStore,
   mergeShoppingMarks,
+  orderShoppingItems,
   reconcileShoppingList,
+  sameShoppingAmount,
+  shoppingItemsToBuy,
   shoppingListIsCurrent,
   shoppingProductKey,
   shoppingUnitLabel,
@@ -762,5 +766,227 @@ describe('mergeShoppingMarks', () => {
     }));
 
     expect(mergeShoppingMarks(mine, theirs, UNITS).some((item) => item.checked)).toBe(false);
+  });
+});
+
+describe('pantry review: products added by hand and "Ya lo tengo"', () => {
+  let counter = 0;
+  const newId = () => `id-${(counter += 1)}`;
+  const regenerate = (previous: ShoppingListItemState[], recipes: ShoppingRecipe[]) =>
+    reconcileShoppingList({ previous, lines: build(recipes), units: UNITS, newId });
+  const named = (items: readonly ShoppingListItemState[], ingredient: string, manual = false) => {
+    const found = items.find(
+      (item) => item.ingredientName === ingredient && (item.origin === 'manual') === manual,
+    );
+    if (!found) throw new Error(`No ${ingredient} in the list`);
+    return found;
+  };
+  /** 50 g of pepper added by hand, in no store. */
+  const pepper = (overrides: Partial<ShoppingListItemState> = {}): ShoppingListItemState => ({
+    uid: 'manual-pimienta',
+    ingredientUid: 'ing-pimienta',
+    ingredientName: 'Pimienta',
+    quantity: { num: 50, den: 1 },
+    unitUid: unit('Gramo').uid,
+    unitName: 'g',
+    storeUid: null,
+    storeName: null,
+    sources: [],
+    origin: 'manual',
+    excluded: false,
+    checked: false,
+    checkedAt: null,
+    sortOrder: 99,
+    ...overrides,
+  });
+  // The example of the request: 6 eggs, 1 l of oil and 1/2 kg of ham.
+  const omelette = recipe(
+    'Omelette',
+    line('Huevo', '6', 'Pieza'),
+    line('Aceite', '1', 'Litro'),
+    line('Jamón', '1/2', 'Kilogramo', SUPER.uid),
+  );
+
+  it('a list from the recipes says so for every product, and nothing is excluded', () => {
+    const items = regenerate([], [omelette]);
+
+    expect(items.every((item) => item.origin === 'recipes' && !item.excluded)).toBe(true);
+  });
+
+  it('"Ya lo tengo" stays when the list is generated again, also if the amount changed', () => {
+    const before = regenerate([], [omelette]).map((item) =>
+      item.ingredientName === 'Aceite' ? { ...item, excluded: true } : item,
+    );
+
+    const same = regenerate(before, [omelette]);
+    expect(named(same, 'Aceite')).toMatchObject({
+      uid: named(before, 'Aceite').uid,
+      excluded: true,
+    });
+
+    // Another recipe needs more oil: it is a new product (new uid, no mark)
+    // but the user still has oil at home.
+    const more = regenerate(before, [
+      omelette,
+      recipe('Papas', line('Aceite', '250', 'Mililitro')),
+    ]);
+    expect(named(more, 'Aceite')).toMatchObject({
+      excluded: true,
+      checked: false,
+      quantity: { num: 5, den: 4 },
+    });
+    expect(named(more, 'Aceite').uid).not.toBe(named(before, 'Aceite').uid);
+    expect(named(more, 'Huevo').excluded).toBe(false);
+  });
+
+  it('a product that is excluded and then no longer needed goes away; if it comes back, it is not excluded', () => {
+    const before = regenerate([], [omelette]).map((item) =>
+      item.ingredientName === 'Aceite' ? { ...item, excluded: true } : item,
+    );
+    const without = regenerate(before, [recipe('Huevos', line('Huevo', '6', 'Pieza'))]);
+    expect(without.map((item) => item.ingredientName)).toEqual(['Huevo']);
+
+    expect(named(regenerate(without, [omelette]), 'Aceite').excluded).toBe(false);
+  });
+
+  it('a product added by hand survives every regeneration as it is, mark included', () => {
+    const added = pepper({ checked: true, checkedAt: '2026-12-07T10:00:00.000Z' });
+    const before = [...regenerate([], [omelette]), added];
+
+    const after = regenerate(before, [recipe('Huevos', line('Huevo', '12', 'Pieza'))]);
+
+    expect(named(after, 'Pimienta', true)).toEqual({ ...added, sortOrder: 1 });
+    expect(after.map((item) => item.ingredientName)).toEqual(['Huevo', 'Pimienta']);
+    // Without recipes at all it is still there.
+    expect(regenerate(after, []).map((item) => item.uid)).toEqual([added.uid]);
+  });
+
+  it('a product added by hand that the recipes also need is a separate row', () => {
+    const before = [
+      ...regenerate([], [omelette]),
+      pepper({
+        ingredientName: 'Huevo',
+        ingredientUid: 'ing-huevo',
+        quantity: { num: 2, den: 1 },
+        unitUid: unit('Pieza').uid,
+        unitName: 'piezas',
+      }),
+    ];
+
+    const after = regenerate(before, [omelette]);
+    const eggs = after.filter((item) => item.ingredientName === 'Huevo');
+
+    expect(eggs.map((item) => [item.origin, describeShoppingItem(item).full])).toEqual([
+      ['recipes', '6 piezas de huevo'],
+      ['manual', '2 piezas de huevo'],
+    ]);
+    // The recipes' eggs keep their own uid: the manual row does not steal it.
+    expect(named(after, 'Huevo').uid).toBe(named(before, 'Huevo').uid);
+  });
+
+  it('products added by hand go in their store, in name order, so stores stay together', () => {
+    const list = [
+      ...regenerate([], [omelette]),
+      pepper({
+        uid: 'm-azucar',
+        ingredientName: 'Azúcar',
+        storeUid: SUPER.uid,
+        storeName: 'Súper',
+      }),
+    ];
+
+    const ordered = orderShoppingItems(list);
+
+    expect(ordered.map((item) => `${item.storeName ?? '-'} ${item.ingredientName}`)).toEqual([
+      'Súper Azúcar',
+      'Súper Jamón',
+      '- Aceite',
+      '- Huevo',
+    ]);
+    expect(ordered.map((item) => item.sortOrder)).toEqual([0, 1, 2, 3]);
+    expect(groupShoppingItemsByStore(ordered).map((group) => group.storeName)).toEqual([
+      'Súper',
+      null,
+    ]);
+  });
+
+  it('shoppingListIsCurrent ignores products added by hand and "Ya lo tengo"', () => {
+    const items = [
+      ...regenerate([], [omelette]).map((item) =>
+        item.ingredientName === 'Aceite' ? { ...item, excluded: true } : item,
+      ),
+      pepper(),
+    ];
+    const ordered = orderShoppingItems(items);
+
+    expect(shoppingListIsCurrent(ordered, build([omelette]), UNITS)).toBe(true);
+    expect(
+      shoppingListIsCurrent(
+        ordered,
+        build([omelette, recipe('Sal', line('Sal', '1', 'Pizca'))]),
+        UNITS,
+      ),
+    ).toBe(false);
+  });
+
+  it('shoppingItemsToBuy leaves out what the user already has', () => {
+    const items = regenerate([], [omelette]).map((item) =>
+      item.ingredientName === 'Aceite' ? { ...item, excluded: true } : item,
+    );
+
+    expect(shoppingItemsToBuy(items).map((item) => item.ingredientName)).toEqual([
+      'Jamón',
+      'Huevo',
+    ]);
+  });
+
+  it('mergeShoppingMarks matches a product added by hand only by its uid', () => {
+    const mine = [pepper()];
+    const theirs = [pepper({ uid: 'other', checked: true, checkedAt: '2026-12-07T10:00:00.000Z' })];
+
+    expect(mergeShoppingMarks(mine, theirs, UNITS)[0]?.checked).toBe(false);
+    expect(
+      mergeShoppingMarks(mine, [{ ...theirs[0]!, uid: 'manual-pimienta' }], UNITS)[0]?.checked,
+    ).toBe(true);
+  });
+
+  it('combineShoppingChoices: "Ya lo tengo" as this device says, products added on either side', () => {
+    const theirs = [
+      ...regenerate([], [omelette]).map((item) => ({ ...item, uid: `server-${item.uid}` })),
+      pepper({ uid: 'theirs-sal', ingredientName: 'Sal' }),
+    ];
+    const mine = [
+      ...regenerate([], [omelette]).map((item) =>
+        item.ingredientName === 'Aceite' ? { ...item, excluded: true } : item,
+      ),
+      pepper(),
+    ];
+
+    const combined = combineShoppingChoices(theirs, mine, UNITS);
+
+    expect(named(combined, 'Aceite')).toMatchObject({ excluded: true });
+    expect(named(combined, 'Aceite').uid).toMatch(/^server-/);
+    expect(combined.filter((item) => item.origin === 'manual').map((item) => item.uid)).toEqual([
+      'theirs-sal',
+      'manual-pimienta',
+    ]);
+    expect(combineShoppingChoices(mine, mine, UNITS)).toEqual(mine);
+  });
+
+  it('sameShoppingAmount: same ingredient and amount in any unit of the family and any store', () => {
+    const grams = pepper();
+    const kilos = pepper({
+      quantity: { num: 1, den: 20 },
+      unitUid: unit('Kilogramo').uid,
+      storeUid: SUPER.uid,
+      storeName: 'Súper',
+    });
+
+    expect(sameShoppingAmount(grams, kilos, UNITS)).toBe(true);
+    expect(sameShoppingAmount(grams, pepper({ quantity: { num: 100, den: 1 } }), UNITS)).toBe(
+      false,
+    );
+    expect(sameShoppingAmount(grams, pepper({ ingredientUid: 'ing-sal' }), UNITS)).toBe(false);
+    expect(sameShoppingAmount(grams, pepper({ unitUid: unit('Pieza').uid }), UNITS)).toBe(false);
   });
 });

@@ -416,8 +416,200 @@ describe('NewPlanScreen', () => {
     });
   });
 
+  describe('step 3 · meals added and removed', () => {
+    const day = formatDayName(today);
+
+    it('"Agregar comida" offers the meal types the day does not have and fills the new one', async () => {
+      await addRecipe(ws, 'Sopa');
+      await addRecipe(ws, 'Flan', ['postre']);
+      show();
+      await configure('Un día', ['Cena']);
+      await screen.findByRole('heading', { name: 'Revisa tu plan' });
+
+      await user.click(screen.getByRole('button', { name: `Agregar comida al ${day}` }));
+      const dialog = await screen.findByRole('dialog', { name: `Agregar comida al ${day}` });
+      const options = within(within(dialog).getByRole('list', { name: 'Tipos de comida' }))
+        .getAllByRole('button')
+        .map((button) => button.textContent);
+      expect(options).toContain('Postre');
+      expect(options).toContain('Botana');
+      expect(options).not.toContain('Cena');
+      await user.click(within(dialog).getByRole('button', { name: 'Postre' }));
+
+      const dessert = await screen.findByRole('group', { name: `Postre del ${day}` });
+      expect(within(dessert).getByRole('link', { name: 'Flan' })).toBeInTheDocument();
+      expect(screen.getByText(`Se agregó Postre del ${day} con Flan`)).toBeInTheDocument();
+      await waitFor(() =>
+        expect(
+          within(dessert).getByRole('button', { name: `Buscar receta para Postre del ${day}` }),
+        ).toHaveFocus(),
+      );
+      // The draft keeps the new slot and the meal type joins the plan.
+      await waitFor(async () => {
+        const draft = await draftNow();
+        expect(draft?.config.mealTypes).toEqual(['cena', 'postre']);
+        expect(draft?.meals?.map((meal) => meal.mealType)).toEqual(['cena', 'postre']);
+      });
+    });
+
+    it('a meal added without recipes of its type stays "Sin receta" and says so', async () => {
+      await addRecipe(ws, 'Sopa');
+      show();
+      await configure('Un día', ['Cena']);
+      await screen.findByRole('heading', { name: 'Revisa tu plan' });
+      expect(screen.queryByText(/No hay recetas de/)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: `Agregar comida al ${day}` }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Botana' }));
+
+      const snack = await screen.findByRole('group', { name: `Botana del ${day}` });
+      expect(within(snack).getByText('Sin receta')).toBeInTheDocument();
+      expect(
+        within(snack).getByRole('button', { name: `Buscar receta para Botana del ${day}` }),
+      ).toBeEnabled();
+      expect(screen.getByText(/No hay recetas de Botana\./)).toBeInTheDocument();
+
+      // Removing it takes the notice away too.
+      await user.click(within(snack).getByRole('button', { name: `Quitar botana del ${day}` }));
+      await waitFor(() =>
+        expect(screen.queryByRole('group', { name: `Botana del ${day}` })).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByText(/No hay recetas de/)).not.toBeInTheDocument();
+    });
+
+    it('"Quitar" removes a slot without asking, and its notice can undo it', async () => {
+      await addRecipe(ws, 'Sopa');
+      await addRecipe(ws, 'Tacos', ['comida']);
+      show();
+      await configure('Un día', ['Comida', 'Cena']);
+      await screen.findByRole('heading', { name: 'Revisa tu plan' });
+
+      await user.click(screen.getByRole('button', { name: `Quitar comida del ${day}` }));
+
+      await waitFor(() =>
+        expect(screen.queryByRole('group', { name: `Comida del ${day}` })).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByRole('alertdialog', { name: /^¿/ })).not.toBeInTheDocument();
+      // Focus does not get lost: it goes to the day's "Agregar comida".
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: `Agregar comida al ${day}` })).toHaveFocus(),
+      );
+      await waitFor(async () => {
+        const draft = await draftNow();
+        expect(draft?.config.mealTypes).toEqual(['cena']);
+        expect(draft?.meals).toHaveLength(1);
+      });
+      // The last slot of the plan cannot go.
+      expect(screen.getByRole('button', { name: `Quitar cena del ${day}` })).toBeDisabled();
+
+      const toast = (await screen.findByText(`Se quitó comida del ${day}`)).closest(
+        '[role="alertdialog"]',
+      ) as HTMLElement;
+      await user.click(within(toast).getByRole('button', { name: 'Deshacer' }));
+
+      const lunch = await screen.findByRole('group', { name: `Comida del ${day}` });
+      expect(within(lunch).getByRole('link', { name: 'Tacos' })).toBeInTheDocument();
+      await waitFor(async () =>
+        expect((await draftNow())?.config.mealTypes).toEqual(['comida', 'cena']),
+      );
+    });
+
+    it('undoing a removal after other changes keeps those changes', async () => {
+      await addRecipe(ws, 'Sopa');
+      await addRecipe(ws, 'Tacos', ['comida']);
+      await addRecipe(ws, 'Flan', ['postre']);
+      show();
+      await configure('Un día', ['Comida', 'Cena']);
+      await screen.findByRole('heading', { name: 'Revisa tu plan' });
+
+      await user.click(screen.getByRole('button', { name: `Quitar comida del ${day}` }));
+      const toast = (await screen.findByText(`Se quitó comida del ${day}`)).closest(
+        '[role="alertdialog"]',
+      ) as HTMLElement;
+      await user.click(screen.getByRole('button', { name: `Agregar comida al ${day}` }));
+      await user.click(
+        within(await screen.findByRole('dialog')).getByRole('button', { name: 'Postre' }),
+      );
+      await screen.findByRole('group', { name: `Postre del ${day}` });
+      await user.click(within(toast).getByRole('button', { name: 'Deshacer' }));
+
+      await screen.findByRole('group', { name: `Comida del ${day}` });
+      expect(screen.getByRole('group', { name: `Postre del ${day}` })).toBeInTheDocument();
+      await waitFor(async () =>
+        expect((await draftNow())?.config.mealTypes).toEqual(['comida', 'cena', 'postre']),
+      );
+    });
+
+    it('the review opens again after changing slots, and a draft with them is resumed as left', async () => {
+      await addRecipe(ws, 'Sopa');
+      await addRecipe(ws, 'Tacos', ['comida']);
+      show();
+      await configure('Un día', ['Comida', 'Cena']);
+      await screen.findByRole('heading', { name: 'Revisa tu plan' });
+      await user.click(screen.getByRole('button', { name: `Quitar comida del ${day}` }));
+      await waitFor(async () => expect((await draftNow())?.meals).toHaveLength(1));
+
+      await user.click(screen.getByRole('button', { name: 'Cambiar configuración' }));
+      await screen.findByRole('heading', { name: 'Configura tu plan' });
+      expect(screen.getByRole('checkbox', { name: 'Comida' })).not.toBeChecked();
+      await user.click(screen.getByRole('button', { name: 'Volver a la revisión' }));
+
+      await screen.findByRole('heading', { name: 'Revisa tu plan' });
+      expect(screen.queryByRole('group', { name: `Comida del ${day}` })).not.toBeInTheDocument();
+      expect(await draftNow()).toMatchObject({ mealsFor: { startDate: today, endDate: today } });
+    });
+
+    it('wide screens: a missing slot is an "Agregar" cell, apart from "Sin receta"', async () => {
+      vi.stubGlobal(
+        'matchMedia',
+        (query: string) =>
+          ({
+            matches: query.includes('min-width'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+          }) as unknown as MediaQueryList,
+      );
+      try {
+        await addRecipe(ws, 'Sopa');
+        await addRecipe(ws, 'Tacos', ['comida']);
+        show();
+        await configure('Una semana', ['Comida', 'Cena']);
+        // One recipe of each: the week repeats them.
+        await user.click(await screen.findByRole('button', { name: 'Continuar con repeticiones' }));
+        await screen.findByRole('heading', { name: 'Revisa tu plan' });
+        const table = screen.getByRole('table', { name: /^Plan del / });
+        const tomorrow = formatDayName(addDays(today, 1));
+        await user.click(
+          within(table).getByRole('button', { name: `Quitar comida del ${tomorrow}` }),
+        );
+
+        const add = await within(table).findByRole('button', {
+          name: `Agregar espacio: Comida del ${tomorrow}`,
+        });
+        expect(add).toHaveTextContent('Agregar');
+        // Still a table of 7 days by 2 meal types.
+        expect(within(table).getAllByRole('row')).toHaveLength(8);
+        expect(within(table).getAllByRole('cell')).toHaveLength(14);
+        expect(within(table).getAllByRole('rowheader')[1]).toContainElement(
+          within(table).getByRole('button', { name: `Agregar comida al ${tomorrow}` }),
+        );
+
+        await user.click(add);
+        expect(
+          await within(table).findByRole('button', {
+            name: `Quitar comida del ${tomorrow}`,
+          }),
+        ).toBeInTheDocument();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+
   describe('step 4 · accept', () => {
-    it('saves the plan through the queue, removes the draft and opens its detail', async () => {
+    it('saves the plan through the queue, removes the draft and opens the pantry review', async () => {
       const sopa = await addRecipe(ws, 'Sopa');
       show();
       await configure('Un día', ['Cena']);
@@ -430,7 +622,9 @@ describe('NewPlanScreen', () => {
 
       await waitFor(() => expect(ui().router.replace).toHaveBeenCalledTimes(1));
       const [plan] = await ws.store.query<LocalPlan>('plans');
-      expect(ui().router.replace).toHaveBeenCalledWith(`/despensa/plan/?id=${plan?.uid}`);
+      expect(ui().router.replace).toHaveBeenCalledWith(
+        `/despensa/revisar/?id=${plan?.uid}&nuevo=1`,
+      );
       expect(plan).toMatchObject({
         name: 'Cena de hoy',
         planType: 'day',

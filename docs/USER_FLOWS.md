@@ -144,6 +144,12 @@ Guarda el plan, las recetas, fechas y comidas asignadas, genera la lista de comp
 - **Compras:** la lista (siguiente sección).
 - Eliminar plan, con confirmación.
 
+### Comidas por día y validación de despensa (13 dic 2026)
+
+- **Comidas por día.** En la revisión del plan nuevo y en la pestaña Plan del detalle, cada día tiene "Agregar comida" para sumar un tipo de comida que ese día no tenga (el espacio nuevo recibe una receta generada como los demás). Cada espacio tiene "Quitar", con deshacer en un aviso. Un tipo agregado pasa a los tipos del plan; uno que ya no está en ningún día sale. El último espacio del plan no se puede quitar. En un plan aceptado, agregar o quitar regenera la lista de compras.
+- **Revisa tu despensa** (`/despensa/revisar/?id=`). Se abre al aceptar un plan y desde "Revisar despensa" en Compras. Muestra la lista por tienda: "No lo necesito" pasa un producto a "Ya lo tengo" (no se compra, no cuenta en el progreso ni sale en PDF o impresión) y "Volver a agregar" lo regresa. "Agregar a la lista" suma un producto que ninguna receta pide (ingrediente del catálogo o nuevo, cantidad, unidad y tienda opcional); aparece como "Agregado por ti" y se puede editar o eliminar. "Continuar a la lista de compras" lleva a la pestaña Compras.
+- **Al regenerar la lista**, los productos agregados a mano se conservan intactos y "Ya lo tengo" se conserva por producto aunque cambie la cantidad.
+
 ## 6. Lista de compras
 
 Reglas de generación:

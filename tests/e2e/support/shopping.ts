@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import type { ShoppingListItem } from '@despensa/types';
 import { apiCreateStore, expect, h1, type ApiUser } from './app';
 import { apiCreateRecipe, ingredientUid, serverChanges, unitUid } from './recipes';
-import { configurePlan, openNewPlan, reviewHeading } from './plans';
+import { acceptPlan, configurePlan, openNewPlan, reviewHeading } from './plans';
 
 const line = (ingredient: string, text: string, unit: string, storeUid?: string) => ({
   ingredientUid: ingredientUid(ingredient),
@@ -53,9 +53,15 @@ export async function acceptPlanAndOpenShopping(
   await openNewPlan(page, user);
   await configurePlan(page, { type: 'Un día', mealTypes: ['Desayuno', 'Comida'], name });
   await expect(reviewHeading(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Aceptar plan' }).click();
+  await acceptPlan(page, name);
+  // On phones the "Plan creado" toast sits over the bottom of the screen, and
+  // the pointer left on it after "Aceptar plan" keeps it open: close it.
+  const toast = page.getByRole('region', { name: 'Avisos' });
+  if (await toast.getByRole('button', { name: 'Cerrar aviso' }).count()) {
+    await toast.getByRole('button', { name: 'Cerrar aviso' }).first().click();
+  }
+  await page.getByRole('link', { name: 'Continuar a la lista de compras' }).click();
   await expect(h1(page, name)).toBeVisible();
-  await page.getByRole('tab', { name: 'Compras' }).click();
   await expect(page).toHaveURL(/tab=compras/);
   await expect(page.getByRole('heading', { level: 2, name: 'Lista de compras' })).toBeVisible();
 }

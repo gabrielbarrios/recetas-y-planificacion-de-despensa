@@ -1,22 +1,25 @@
 'use client';
 
-import { localDateKey } from '@despensa/shared';
+import { localDateKey, shoppingItemsToBuy } from '@despensa/shared';
 import {
   Check,
   ChevronDown,
   CircleHelp,
+  ClipboardCheck,
   FileDown,
   PartyPopper,
   Printer,
   RefreshCw,
   ShoppingBasket,
   Store,
+  UserRound,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
+  ButtonLink,
   Checkbox,
   Skeleton,
   SkeletonGroup,
@@ -34,8 +37,11 @@ import {
 import type { MealTypeNames } from '../plans/plan-text';
 import { ShoppingPrintView } from './shopping-print-view';
 import {
+  MANUAL_ITEM_LABEL,
+  pantryReviewHref,
   progressText,
   shoppingPdfFileName,
+  shoppingProgress,
   shoppingSections,
   sourceText,
   type ShoppingRow,
@@ -71,43 +77,53 @@ function ProductRow({ row, mealTypeNames, onToggle }: RowProps) {
             {row.text.ingredient}
           </span>
         </Checkbox>
-        <button
-          type="button"
-          aria-expanded={isOpen}
-          aria-controls={panelId}
-          aria-label={`Ver origen de ${row.text.full}`}
-          onClick={() => setOpen((open) => !open)}
-          className="ml-9 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1 text-sm font-medium text-link underline underline-offset-[3px] hover:decoration-2"
-        >
-          Ver origen
-          <ChevronDown
-            aria-hidden="true"
-            size={16}
-            className={cx(
-              'transition-transform duration-(--duration-fast) motion-reduce:transition-none',
-              isOpen && 'rotate-180',
-            )}
-          />
-        </button>
+        {row.isManual ? (
+          // Outside the checkbox label: the product reads as itself.
+          <p className="ml-9 inline-flex min-h-11 shrink-0 items-center gap-1 text-sm text-fg-muted">
+            <UserRound aria-hidden="true" size={16} />
+            {MANUAL_ITEM_LABEL}
+          </p>
+        ) : (
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            aria-controls={panelId}
+            aria-label={`Ver origen de ${row.text.full}`}
+            onClick={() => setOpen((open) => !open)}
+            className="ml-9 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1 text-sm font-medium text-link underline underline-offset-[3px] hover:decoration-2"
+          >
+            Ver origen
+            <ChevronDown
+              aria-hidden="true"
+              size={16}
+              className={cx(
+                'transition-transform duration-(--duration-fast) motion-reduce:transition-none',
+                isOpen && 'rotate-180',
+              )}
+            />
+          </button>
+        )}
       </div>
-      <ul
-        id={panelId}
-        hidden={!isOpen}
-        aria-label={`Origen de ${row.text.full}`}
-        className="mb-2 ml-9 flex flex-col gap-1 text-sm text-fg-muted"
-      >
-        {row.item.sources.map((source, index) => (
-          <li key={index} className="flex min-h-6 flex-wrap items-center gap-x-2 wrap-anywhere">
-            <Link
-              href={`/recetas/ver/?id=${source.recipeUid}`}
-              className="inline-flex min-h-6 items-center rounded-sm font-medium text-link underline underline-offset-[3px] hover:decoration-2"
-            >
-              {source.recipeName}
-            </Link>
-            <span>{sourceText(source, mealTypeNames)}</span>
-          </li>
-        ))}
-      </ul>
+      {row.isManual ? null : (
+        <ul
+          id={panelId}
+          hidden={!isOpen}
+          aria-label={`Origen de ${row.text.full}`}
+          className="mb-2 ml-9 flex flex-col gap-1 text-sm text-fg-muted"
+        >
+          {row.item.sources.map((source, index) => (
+            <li key={index} className="flex min-h-6 flex-wrap items-center gap-x-2 wrap-anywhere">
+              <Link
+                href={`/recetas/ver/?id=${source.recipeUid}`}
+                className="inline-flex min-h-6 items-center rounded-sm font-medium text-link underline underline-offset-[3px] hover:decoration-2"
+              >
+                {source.recipeName}
+              </Link>
+              <span>{sourceText(source, mealTypeNames)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   );
 }
@@ -191,8 +207,9 @@ export function ShoppingListPanel({ plan, mealTypeNames }: ShoppingListPanelProp
 
   const items = shopping?.items;
   const sections = useMemo(() => shoppingSections(items ?? []), [items]);
-  const total = items?.length ?? 0;
-  const bought = items?.filter((item) => item.checked).length ?? 0;
+  // "Ya lo tengo" is neither bought nor counted.
+  const { checked: bought, total } = shoppingProgress(items ?? []);
+  const atHome = (items?.length ?? 0) - total;
   const today = localDateKey(new Date());
 
   const heading = (
@@ -256,7 +273,7 @@ export function ShoppingListPanel({ plan, mealTypeNames }: ShoppingListPanelProp
     // With "Ocultar comprados" the row goes away: focus moves to the next one.
     let focusNext: string | null = null;
     if (checked && hideChecked) {
-      const pending = (items ?? []).filter((other) => !other.checked);
+      const pending = shoppingItemsToBuy(items ?? []).filter((other) => !other.checked);
       const at = pending.findIndex((other) => other.uid === item.uid);
       focusNext = (pending[at + 1] ?? pending[at - 1])?.uid ?? null;
     }
@@ -321,9 +338,28 @@ export function ShoppingListPanel({ plan, mealTypeNames }: ShoppingListPanelProp
       }
     >
       La lista se hizo con los ingredientes de antes. Al actualizarla se conserva lo ya comprado
-      cuando el producto y su cantidad no cambian.
+      cuando el producto y su cantidad no cambian, lo que agregaste tú y lo que ya tienes.
     </Alert>
   ) : null;
+
+  const review = (
+    <ButtonLink
+      href={pantryReviewHref(plan.uid)}
+      variant="secondary"
+      icon={<ClipboardCheck aria-hidden="true" size={20} />}
+    >
+      Revisar despensa
+    </ButtonLink>
+  );
+  const atHomeNote =
+    atHome > 0 ? (
+      <p className="max-w-[65ch] text-sm text-fg-muted">
+        {atHome === 1
+          ? '1 producto que ya tienes no aparece en la lista.'
+          : `${atHome} productos que ya tienes no aparecen en la lista.`}{' '}
+        Para volver a agregarlos, usa «Revisar despensa».
+      </p>
+    ) : null;
 
   if (total === 0) {
     return (
@@ -332,8 +368,12 @@ export function ShoppingListPanel({ plan, mealTypeNames }: ShoppingListPanelProp
         {region}
         {update}
         <p className="max-w-[65ch] text-base text-fg-muted">
-          Este plan no tiene ingredientes que comprar.
+          {atHome > 0
+            ? 'Ya tienes todo lo de esta lista: no hay nada que comprar.'
+            : 'Este plan no tiene ingredientes que comprar.'}
         </p>
+        {atHomeNote}
+        <div>{review}</div>
       </section>
     );
   }
@@ -374,7 +414,9 @@ export function ShoppingListPanel({ plan, mealTypeNames }: ShoppingListPanelProp
             >
               Imprimir
             </Button>
+            {review}
           </div>
+          {atHomeNote}
         </div>
 
         {update}

@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { listPlanDates } from './plan';
 import {
+  EMPTY_PLAN_FILTERS,
+  addPlanSlot,
+  canRemovePlanSlot,
   eligibleCandidates,
   generatePlan,
   hasSlotAlternative,
+  mealTypesWithoutCandidates,
+  missingMealTypes,
+  planMealTypesOf,
   planSlots,
+  removePlanSlot,
   replacePlanSlot,
+  sortPlanMeals,
   type GeneratedMeal,
   type PlanCandidate,
   type RandomSource,
@@ -432,5 +440,181 @@ describe('replacePlanSlot', () => {
     });
     expect(result.changed).toBe(false);
     expect(result.meals).toEqual(meals);
+  });
+});
+
+describe('slots added and removed by hand', () => {
+  const ORDER = ['desayuno', 'comida', 'cena', 'postre', 'botana'];
+  const TUESDAY = '2026-12-08';
+  /** Two days of lunch and dinner. */
+  const twoDays = (): GeneratedMeal[] => [
+    { date: '2026-12-07', mealType: 'comida', recipeUid: 'c1' },
+    { date: '2026-12-07', mealType: 'cena', recipeUid: 'n1' },
+    { date: TUESDAY, mealType: 'comida', recipeUid: 'c2' },
+    { date: TUESDAY, mealType: 'cena', recipeUid: 'n2' },
+  ];
+  const lunchAndDinner = [...many('c', 2, ['comida']), ...many('n', 2, ['cena'])];
+
+  it('sortPlanMeals: day by day and, inside a day, in catalog order', () => {
+    const meals = [
+      { date: TUESDAY, mealType: 'postre' },
+      { date: '2026-12-07', mealType: 'cena' },
+      { date: TUESDAY, mealType: 'comida' },
+      { date: '2026-12-07', mealType: 'desayuno' },
+    ];
+
+    expect(sortPlanMeals(meals, ORDER)).toEqual([
+      { date: '2026-12-07', mealType: 'desayuno' },
+      { date: '2026-12-07', mealType: 'cena' },
+      { date: TUESDAY, mealType: 'comida' },
+      { date: TUESDAY, mealType: 'postre' },
+    ]);
+  });
+
+  it('planMealTypesOf: the meal types some day has, in catalog order', () => {
+    const meals = [...twoDays(), { date: TUESDAY, mealType: 'postre', recipeUid: null }];
+
+    expect(planMealTypesOf(meals, ORDER)).toEqual(['comida', 'cena', 'postre']);
+    expect(planMealTypesOf(meals.slice(0, 1), ORDER)).toEqual(['comida']);
+  });
+
+  it('missingMealTypes: what a day does not have, from the whole catalog', () => {
+    expect(missingMealTypes(twoDays(), TUESDAY, ORDER)).toEqual(['desayuno', 'postre', 'botana']);
+    // A day without meals can take any.
+    expect(missingMealTypes(twoDays(), '2026-12-09', ORDER)).toEqual(ORDER);
+  });
+
+  it('addPlanSlot: a dessert on Tuesday gets a dessert recipe, in its place of the day', () => {
+    const candidates = [...lunchAndDinner, recipe('p1', ['postre'])];
+
+    const result = addPlanSlot({
+      meals: twoDays(),
+      slot: { date: TUESDAY, mealType: 'postre' },
+      mealTypeOrder: ORDER,
+      candidates,
+    });
+
+    expect(result).toMatchObject({ added: true, recipeUid: 'p1', repeated: false });
+    expect(result.meals.map((meal) => `${meal.date} ${meal.mealType} ${meal.recipeUid}`)).toEqual([
+      '2026-12-07 comida c1',
+      '2026-12-07 cena n1',
+      `${TUESDAY} comida c2`,
+      `${TUESDAY} cena n2`,
+      `${TUESDAY} postre p1`,
+    ]);
+  });
+
+  it('addPlanSlot: avoids recipes already in the plan while there are others', () => {
+    // A recipe for lunch or dessert: c1 and c2 are used, c3 is not.
+    const candidates = [...many('c', 3, ['comida', 'botana']), ...many('n', 2, ['cena'])];
+    for (const seed of SEEDS) {
+      const result = addPlanSlot({
+        meals: twoDays(),
+        slot: { date: TUESDAY, mealType: 'botana' },
+        mealTypeOrder: ORDER,
+        candidates,
+        random: seeded(seed),
+      });
+      expect(result.recipeUid).toBe('c3');
+    }
+  });
+
+  it('addPlanSlot: repeats when every recipe of that meal type is used, and says so', () => {
+    const result = addPlanSlot({
+      meals: twoDays(),
+      slot: { date: '2026-12-09', mealType: 'cena' },
+      mealTypeOrder: ORDER,
+      candidates: lunchAndDinner,
+      random: seeded(3),
+    });
+
+    expect(result.added).toBe(true);
+    expect(result.repeated).toBe(true);
+    // Not next to itself: Tuesday's dinner (n2) is the day before.
+    expect(result.recipeUid).toBe('n1');
+  });
+
+  it('addPlanSlot: respects the filters, and leaves the slot empty without any recipe', () => {
+    const candidates = [...lunchAndDinner, recipe('p-hard', ['postre'], { difficulty: 'hard' })];
+
+    const result = addPlanSlot({
+      meals: twoDays(),
+      slot: { date: TUESDAY, mealType: 'postre' },
+      mealTypeOrder: ORDER,
+      candidates,
+      filters: { ...EMPTY_PLAN_FILTERS, difficulties: ['easy'] },
+    });
+
+    expect(result).toMatchObject({ added: true, recipeUid: null });
+    expect(result.meals).toContainEqual({ date: TUESDAY, mealType: 'postre', recipeUid: null });
+  });
+
+  it('addPlanSlot: a slot the plan already has is left as it is', () => {
+    const meals = twoDays();
+    const result = addPlanSlot({
+      meals,
+      slot: { date: TUESDAY, mealType: 'cena' },
+      mealTypeOrder: ORDER,
+      candidates: lunchAndDinner,
+    });
+
+    expect(result.added).toBe(false);
+    expect(result.meals).toEqual(meals);
+  });
+
+  it('removePlanSlot: takes out one slot and gives it back to undo', () => {
+    const meals = twoDays();
+
+    const result = removePlanSlot(meals, { date: TUESDAY, mealType: 'cena' });
+
+    expect(result.removed).toEqual({ date: TUESDAY, mealType: 'cena', recipeUid: 'n2' });
+    expect(result.meals).toHaveLength(3);
+    expect(planMealTypesOf(result.meals, ORDER)).toEqual(['comida', 'cena']);
+    // The last dinner of the plan goes: so does "cena" from its meal types.
+    const again = removePlanSlot(result.meals, { date: '2026-12-07', mealType: 'cena' });
+    expect(planMealTypesOf(again.meals, ORDER)).toEqual(['comida']);
+  });
+
+  it('removePlanSlot: a day may run out of meals, the plan may not', () => {
+    let meals: GeneratedMeal[] = twoDays();
+    meals = removePlanSlot(meals, { date: TUESDAY, mealType: 'comida' }).meals;
+    meals = removePlanSlot(meals, { date: TUESDAY, mealType: 'cena' }).meals;
+    meals = removePlanSlot(meals, { date: '2026-12-07', mealType: 'cena' }).meals;
+
+    expect(meals).toEqual([{ date: '2026-12-07', mealType: 'comida', recipeUid: 'c1' }]);
+    expect(canRemovePlanSlot(meals, { date: '2026-12-07', mealType: 'comida' })).toBe(false);
+    const last = removePlanSlot(meals, { date: '2026-12-07', mealType: 'comida' });
+    expect(last).toEqual({ meals, removed: null });
+    // A slot that is not there is not removed either.
+    expect(removePlanSlot(twoDays(), { date: TUESDAY, mealType: 'postre' }).removed).toBeNull();
+  });
+
+  it('replacePlanSlot works on days with different meals, keeping the rest', () => {
+    const meals = [
+      ...twoDays().filter((meal) => !(meal.date === TUESDAY && meal.mealType === 'comida')),
+      { date: TUESDAY, mealType: 'postre', recipeUid: null },
+    ];
+    const result = replacePlanSlot({
+      meals: sortPlanMeals(meals, ORDER),
+      slot: { date: TUESDAY, mealType: 'postre' },
+      candidates: [...lunchAndDinner, recipe('p1', ['postre'])],
+    });
+
+    expect(result).toMatchObject({ changed: true, recipeUid: 'p1' });
+    expect(result.meals).toHaveLength(4);
+  });
+
+  it('mealTypesWithoutCandidates: the meal types nothing can fill with these filters', () => {
+    const candidates = [...lunchAndDinner, recipe('p-hard', ['postre'], { difficulty: 'hard' })];
+
+    expect(mealTypesWithoutCandidates(['comida', 'postre', 'botana'], candidates)).toEqual([
+      'botana',
+    ]);
+    expect(
+      mealTypesWithoutCandidates(['comida', 'postre'], candidates, {
+        ...EMPTY_PLAN_FILTERS,
+        difficulties: ['easy'],
+      }),
+    ).toEqual(['postre']);
   });
 });

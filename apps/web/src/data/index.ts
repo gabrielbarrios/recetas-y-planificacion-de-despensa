@@ -61,7 +61,15 @@ export type {
   UnavailableSavedNotice,
 } from './local/records';
 export { OwnRecipeError } from './repositories/saved-recipes-repository';
-export { PlanNotFoundError, PlanRecipesUnavailableError } from './repositories/plans-repository';
+export {
+  LastPlanMealError,
+  PlanNotFoundError,
+  PlanRecipesUnavailableError,
+} from './repositories/plans-repository';
+export {
+  ShoppingListNotFoundError,
+  type ManualShoppingItemInput,
+} from './repositories/shopping-lists-repository';
 export type {
   PublicRecipeSearch,
   PublicSearchState,

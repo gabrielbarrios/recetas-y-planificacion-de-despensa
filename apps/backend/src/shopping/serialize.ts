@@ -1,3 +1,4 @@
+import type { ShoppingItemOrigin } from '@despensa/shared';
 import type {
   ShoppingList,
   ShoppingListItem,
@@ -24,6 +25,9 @@ export interface ItemRow extends SyncedRow {
   unitName: string;
   storeUid: string | null;
   storeName: string | null;
+  /** Null only on rows written before the column existed (filled at bootstrap). */
+  origin: ShoppingItemOrigin | null;
+  excluded: boolean | null;
   sources: ShoppingListSource[] | null;
   checked: boolean | null;
   checkedAt: string | Date | null;
@@ -32,6 +36,17 @@ export interface ItemRow extends SyncedRow {
 
 export const LIST_POPULATE = { plan: { select: ['id', 'uid'] } } as const;
 export const ITEM_POPULATE = { list: { select: ['id', 'uid'] } } as const;
+
+/**
+ * Origin of a stored product. A null comes from a row written before the
+ * column existed, or by a previous release during a rolling deploy: those
+ * products always came from the recipes.
+ */
+export const storedOrigin = (row: ItemRow): ShoppingItemOrigin =>
+  row.origin === 'manual' ? 'manual' : 'recipes';
+
+/** Whether a stored product is excluded; a null (older row) is not. */
+export const storedExcluded = (row: ItemRow): boolean => row.excluded === true;
 
 /** One origin of a product, with its keys in a fixed order. */
 export const toSource = (source: ShoppingListSource): ShoppingListSource => ({
@@ -70,6 +85,8 @@ export function serializeItem(row: SyncedRow, listUid?: string): ShoppingListIte
     unitName: item.unitName,
     storeUid: item.storeUid ?? null,
     storeName: item.storeUid ? (item.storeName ?? null) : null,
+    origin: storedOrigin(item),
+    excluded: storedExcluded(item),
     sources: (item.sources ?? []).map(toSource),
     checked: item.checked === true,
     checkedAt: item.checkedAt ? toIso(item.checkedAt) : null,

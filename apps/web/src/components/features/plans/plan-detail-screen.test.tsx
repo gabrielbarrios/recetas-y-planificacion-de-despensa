@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastRegion } from '@/components/ui';
 import type { LocalPlan } from '@/data';
 import type * as HooksModule from '@/data/hooks/index';
-import { draft, type TestWorkspace } from '@/test/harness';
+import { draft, line, type TestWorkspace } from '@/test/harness';
+import { listItems, readItems } from '@/test/shopping';
 import { createUiState, openUiWorkspace, workspaceOf } from '@/test/ui-workspace';
 import { SyncProblemsList } from '../account/sync-problems-list';
 import { PlanDetailScreen } from './plan-detail-screen';
@@ -207,6 +208,72 @@ describe('PlanDetailScreen', () => {
         { mealType: 'cena', recipeUid: sopa.uid },
       ],
     });
+  });
+
+  it('adding and removing meals saves the plan and regenerates its list, keeping the review', async () => {
+    const tacos = await ws.recipes.save(
+      draft({
+        name: 'Tacos',
+        mealTypes: ['comida'],
+        ingredients: [line('Tortilla', '10', 'Pieza')],
+      }),
+    );
+    const sopa = await ws.recipes.save(
+      draft({ name: 'Sopa', mealTypes: ['cena'], ingredients: [line('Fideo', '1', 'Paquete')] }),
+    );
+    const flan = await ws.recipes.save(
+      draft({ name: 'Flan', mealTypes: ['postre'], ingredients: [line('Leche', '1', 'Litro')] }),
+    );
+    const plan = await twoMeals(tacos.uid, sopa.uid);
+    // Already reviewed: an extra and "Ya lo tengo".
+    await ws.shoppingLists.addManual(plan.uid, {
+      ingredient: { name: 'Pimienta' },
+      quantity: { num: 50, den: 1 },
+      unit: { name: 'Gramo' },
+      store: null,
+    });
+    const tortillas = (await listItems(ws, plan.uid)).find(
+      (item) => item.ingredientName === 'Tortilla de maíz',
+    );
+    await ws.shoppingLists.setExcluded(plan.uid, tortillas?.uid ?? '', true);
+    open(plan.uid);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Agregar comida al lunes 7 de diciembre' }),
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Agregar comida al lunes 7 de diciembre',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Postre' }));
+
+    const dessert = await screen.findByRole('group', { name: 'Postre del lunes 7 de diciembre' });
+    expect(within(dessert).getByRole('link', { name: 'Flan' })).toBeInTheDocument();
+    await waitFor(async () =>
+      expect(await stored(plan.uid)).toMatchObject({
+        mealTypes: ['comida', 'cena', 'postre'],
+        meals: [{ recipeUid: tacos.uid }, { recipeUid: sopa.uid }, { recipeUid: flan.uid }],
+      }),
+    );
+    expect(screen.getByText('Comida, Cena y Postre')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Quitar cena del lunes 7 de diciembre' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: MONDAY_DINNER })).not.toBeInTheDocument(),
+    );
+    const after = await stored(plan.uid);
+    expect(after?.mealTypes).toEqual(['comida', 'postre']);
+    // The list follows the plan; the extra and "Ya lo tengo" are still there.
+    expect(readItems(await listItems(ws, plan.uid))).toEqual([
+      '1 l de leche',
+      '50 g de pimienta negra',
+      '10 piezas de tortilla de maíz',
+    ]);
+    expect(
+      (await listItems(ws, plan.uid)).find((item) => item.ingredientName === 'Tortilla de maíz'),
+    ).toMatchObject({ excluded: true });
+    await ws.engine.runCycle();
+    expect(await stored(plan.uid)).toMatchObject({ syncState: 'synced' });
   });
 
   it('deleting asks first, naming the plan, and then goes back to Despensa', async () => {

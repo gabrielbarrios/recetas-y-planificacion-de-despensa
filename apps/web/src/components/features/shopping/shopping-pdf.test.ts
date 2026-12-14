@@ -8,13 +8,20 @@ import {
   type MeasureText,
   type ShoppingPdfInput,
 } from './shopping-pdf';
-import { shoppingPdfFileName, type ShoppingRow, type ShoppingSection } from './shopping-text';
+import type { LocalShoppingItem } from '@/data';
+import {
+  shoppingPdfFileName,
+  shoppingSections,
+  type ShoppingRow,
+  type ShoppingSection,
+} from './shopping-text';
 
 const row = (amount: string, ingredient: string, recipeNames: string[] = []): ShoppingRow => ({
   uid: `${amount}-${ingredient}`,
   text: { amount, ingredient, full: `${amount} ${ingredient}` },
   checked: false,
   recipeNames,
+  isManual: false,
   item: {} as never,
 });
 
@@ -181,6 +188,57 @@ describe('layoutShoppingPdf', () => {
       expect(first.x - title.x).toBeGreaterThan(0);
       expect(first.x - title.x).toBeLessThan(25);
     }
+  });
+
+  it('leaves out what the user already has and prints products added by hand without origin', () => {
+    const product = (
+      ingredientName: string,
+      overrides: Partial<LocalShoppingItem> = {},
+    ): LocalShoppingItem =>
+      ({
+        uid: ingredientName,
+        listUid: 'list',
+        ingredientUid: `ing-${ingredientName}`,
+        ingredientName,
+        quantity: { num: 1, den: 1 },
+        unitUid: 'unit-pieza',
+        unitName: 'pieza',
+        storeUid: null,
+        storeName: null,
+        origin: 'recipes',
+        excluded: false,
+        sources: [
+          {
+            recipeUid: 'r',
+            recipeName: 'Omelette',
+            date: '2026-12-07',
+            mealType: 'comida',
+            quantityText: '1',
+            unitName: 'pieza',
+          },
+        ],
+        checked: false,
+        checkedAt: null,
+        sortOrder: 0,
+        syncState: 'synced',
+        ...overrides,
+      }) as LocalShoppingItem;
+    const sections = shoppingSections([
+      product('Huevo', { sortOrder: 0 }),
+      product('Aceite', { sortOrder: 1, excluded: true }),
+      product('Pimienta', { sortOrder: 2, origin: 'manual', sources: [] }),
+    ]);
+
+    const texts = layoutShoppingPdf(input(sections), measure).flatMap((page) =>
+      page.texts.map((text) => text.text),
+    );
+
+    expect(texts).toContain('de huevo');
+    expect(texts).toContain('Para: Omelette');
+    expect(texts).toContain('de pimienta');
+    expect(texts.filter((text) => text.includes('aceite'))).toEqual([]);
+    // Only the one from the recipes says where it comes from.
+    expect(texts.filter((text) => text.startsWith('Para:'))).toHaveLength(1);
   });
 
   it('a list without products says so', () => {

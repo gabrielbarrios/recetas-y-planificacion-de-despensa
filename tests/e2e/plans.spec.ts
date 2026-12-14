@@ -5,9 +5,10 @@
  * Functional: runs on the desktop project only.
  */
 import { unique } from '../support/ids';
-import { apiUser, expect, expectInApp, h1, test } from './support/app';
+import { apiUser, expect, expectInApp, test } from './support/app';
 import { expectSynced, serverChanges } from './support/recipes';
 import {
+  acceptPlan,
   configurePlan,
   openNewPlan,
   reviewHeading,
@@ -50,9 +51,8 @@ test.describe('pantry plans against the real backend', () => {
     await expect(picker).toBeHidden();
     await expect(page.getByRole('table').getByText(chosen)).toBeVisible();
 
-    await page.getByRole('button', { name: 'Aceptar plan' }).click();
+    await acceptPlan(page, name, true);
     await expect(page.getByText('Plan creado')).toBeVisible();
-    await expect(h1(page, name)).toBeVisible();
     await expect(page).toHaveURL(/\/despensa\/plan\/\?id=[0-9a-f-]{36}$/);
     await expectSynced(page);
 
@@ -108,9 +108,8 @@ test.describe('pantry plans against the real backend', () => {
     await context.setOffline(true);
     await configurePlan(page, { type: 'Un día', mealTypes: ['Desayuno'], name });
     await expect(reviewHeading(page)).toBeVisible();
-    await page.getByRole('button', { name: 'Aceptar plan' }).click();
+    await acceptPlan(page, name, true);
     await expect(page.getByText('Plan creado en este dispositivo')).toBeVisible();
-    await expect(h1(page, name)).toBeVisible();
     expect(await serverPlans(user)).toEqual([]);
 
     await context.setOffline(false);

@@ -388,4 +388,77 @@ describe('Compras tab of a plan', () => {
       expect(screen.getByRole('tablist')).toHaveAttribute('data-print-hidden');
     });
   });
+
+  describe('after reviewing the pantry', () => {
+    /** The milk plan with limes at home and 50 g of pepper added by hand. */
+    const reviewed = async () => {
+      const { plan } = await milkPlan();
+      const limes = (await listItems(ws, plan.uid)).find((item) => item.ingredientName === 'Limón');
+      await ws.shoppingLists.setExcluded(plan.uid, limes?.uid ?? '', true);
+      await ws.shoppingLists.addManual(plan.uid, {
+        ingredient: { name: 'Pimienta' },
+        quantity: { num: 50, den: 1 },
+        unit: { name: 'Gramo' },
+        store: null,
+      });
+      return plan;
+    };
+
+    it('what is at home is not listed nor counted, and "Revisar despensa" brings it back', async () => {
+      const plan = await reviewed();
+      open(plan.uid);
+
+      await box('740 ml de leche');
+      expect(screen.queryByRole('checkbox', { name: '3 piezas de limón' })).not.toBeInTheDocument();
+      expect(screen.getByText('0 de 3 comprados')).toBeInTheDocument();
+      expect(
+        screen.getByText(/^1 producto que ya tienes no aparece en la lista\./),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Revisar despensa' })).toHaveAttribute(
+        'href',
+        `/despensa/revisar/?id=${plan.uid}`,
+      );
+      // Nor printed.
+      const sheet = document.querySelector<HTMLElement>('[data-shopping-print]');
+      expect(sheet?.textContent).not.toContain('limón');
+      expect(sheet?.textContent).toContain('50 g de pimienta negra');
+    });
+
+    it('a product added by hand is marked like the others and says the user added it', async () => {
+      const plan = await reviewed();
+      open(plan.uid);
+
+      const pepper = await box('50 g de pimienta negra');
+      const row = pepper.closest('li') as HTMLElement;
+      expect(within(row).getByText('Agregado por ti')).toBeInTheDocument();
+      expect(within(row).queryByRole('button', { name: /^Ver origen/ })).not.toBeInTheDocument();
+
+      await user.click(pepper);
+
+      await waitFor(() => expect(pepper).toBeChecked());
+      expect(await screen.findByText('1 de 3 comprados', { selector: 'p' })).toBeInTheDocument();
+      expect((await marks()).map((op) => op.entity)).toEqual(['shopping-list-item']);
+    });
+
+    it('neither what was added by hand nor what is at home makes the list look out of date', async () => {
+      const plan = await reviewed();
+      open(plan.uid);
+      await box('740 ml de leche');
+
+      expect(screen.queryByText('Las recetas de este plan cambiaron')).not.toBeInTheDocument();
+    });
+
+    it('with everything at home there is nothing to buy, and the review is one step away', async () => {
+      const { plan } = await milkPlan();
+      for (const item of await listItems(ws, plan.uid)) {
+        await ws.shoppingLists.setExcluded(plan.uid, item.uid, true);
+      }
+      open(plan.uid);
+
+      expect(
+        await screen.findByText('Ya tienes todo lo de esta lista: no hay nada que comprar.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Revisar despensa' })).toBeInTheDocument();
+    });
+  });
 });

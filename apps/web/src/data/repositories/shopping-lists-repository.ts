@@ -1,9 +1,16 @@
 import {
   SHOPPING_LIST_LIMITS,
   buildShoppingList,
+  combineShoppingChoices,
+  isShoppingItemExcluded,
   mergeShoppingMarks,
   reconcileShoppingList,
+  reduceFraction,
+  shoppingItemOrigin,
   shoppingListIsCurrent,
+  sameShoppingAmount,
+  shoppingUnitLabel,
+  type Fraction,
   type LocalStore,
   type OutboxOperation,
   type ShoppingCheckPayload,
@@ -28,7 +35,11 @@ import type {
   SavedRecipeCopy,
   ShoppingProgress,
 } from '../local/records';
+import type { CatalogRef } from './catalog-repository';
+import type { IngredientsRepository } from './ingredients-repository';
+import type { StoresRepository } from './stores-repository';
 import { SyncedRepository, type SyncedRepositoryOptions } from './synced-repository';
+import type { UnitsRepository } from './units-repository';
 
 type ListContent = Pick<LocalShoppingList, 'planUid' | 'generatedAt'>;
 
@@ -62,6 +73,8 @@ function toItemData(item: ShoppingListItemState): ShoppingListItemData {
     unitName: clip(item.unitName),
     storeUid: item.storeUid,
     storeName: item.storeName === null ? null : clip(item.storeName),
+    origin: item.origin,
+    excluded: item.excluded,
     sources: item.sources.map((source) => ({
       ...source,
       recipeName: clip(source.recipeName),
@@ -74,7 +87,10 @@ function toItemData(item: ShoppingListItemState): ShoppingListItemData {
 }
 
 function toItemState(
-  item: Omit<ShoppingListItemState, 'sources'> & { sources: ShoppingListItemState['sources'] },
+  item: Omit<ShoppingListItemState, 'origin' | 'excluded'> & {
+    origin?: ShoppingListItemState['origin'] | null;
+    excluded?: boolean | null;
+  },
 ): ShoppingListItemState {
   return {
     uid: item.uid,
@@ -85,7 +101,10 @@ function toItemState(
     unitName: item.unitName,
     storeUid: item.storeUid,
     storeName: item.storeName,
-    sources: item.sources,
+    // Products stored before the pantry review read as products of the recipes.
+    origin: shoppingItemOrigin(item),
+    excluded: isShoppingItemExcluded(item),
+    sources: item.origin === 'manual' ? [] : item.sources,
     checked: item.checked,
     checkedAt: item.checkedAt,
     sortOrder: item.sortOrder,
@@ -194,9 +213,41 @@ export async function removeShoppingListOfPlan(tx: LocalStore, planUid: string):
  * list is computed again on top of the server's version, keeping the most
  * recent mark of every product, and sent again (`resolveConflict`).
  */
+export interface ShoppingListsRepositoryOptions extends Omit<SyncedRepositoryOptions, 'entity'> {
+  /**
+   * Catalog repositories, to add products by hand (`addManual`, `updateManual`):
+   * a new ingredient, unit or store typed there is created like in a recipe.
+   */
+  catalog?: {
+    ingredients: IngredientsRepository;
+    units: UnitsRepository;
+    stores: StoresRepository;
+  };
+}
+
+/** A product added by hand in "Revisa tu despensa", as the form gives it. */
+export interface ManualShoppingItemInput {
+  ingredient: CatalogRef;
+  quantity: Fraction;
+  unit: CatalogRef;
+  /** Null: "Sin asignar". */
+  store: CatalogRef | null;
+}
+
+export class ShoppingListNotFoundError extends Error {
+  override readonly name = 'ShoppingListNotFoundError';
+
+  constructor(readonly planUid: string) {
+    super(`The plan "${planUid}" has no shopping list on this device.`);
+  }
+}
+
 export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, ListContent> {
-  constructor(options: Omit<SyncedRepositoryOptions, 'entity'>) {
+  private readonly catalog: ShoppingListsRepositoryOptions['catalog'];
+
+  constructor({ catalog, ...options }: ShoppingListsRepositoryOptions) {
     super({ ...options, entity: 'shopping-list' });
+    this.catalog = catalog;
   }
 
   override get tables(): TableName[] {
@@ -251,6 +302,8 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
       if (!lists || !items) return;
       const byList = new Map<string, ShoppingProgress>();
       for (const item of items) {
+        // "Ya lo tengo" is not bought: it does not count.
+        if (isShoppingItemExcluded(item)) continue;
         const entry = byList.get(item.listUid) ?? { checked: 0, total: 0 };
         entry.total += 1;
         if (item.checked) entry.checked += 1;
@@ -330,10 +383,13 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
   async generateWithin(
     tx: LocalStore,
     plan: Pick<LocalPlan, 'uid' | 'meals'>,
+    /** A change of the user's choices ("Ya lo tengo", products added by hand) to apply first. */
+    edit?: (items: ShoppingListItemState[]) => ShoppingListItemState[],
   ): Promise<LocalShoppingList> {
     const inputs = await this.inputs(tx);
     const list = await findList(tx, plan.uid);
-    const previous = list ? (await itemsOf(tx, list.uid)).map(toItemState) : [];
+    const stored = list ? (await itemsOf(tx, list.uid)).map(toItemState) : [];
+    const previous = edit ? edit(stored) : stored;
     const items = reconcileShoppingList({
       previous,
       lines: this.lines(plan, inputs),
@@ -360,6 +416,73 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
       await this.generateWithin(tx, plan);
     });
     this.notifyChange();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pantry review ("Revisa tu despensa")
+  // ---------------------------------------------------------------------------
+
+  /**
+   * "No lo necesito" (`excluded: true`) and "Volver a agregar" (`false`). The
+   * product stays in the list, out of what is bought, counted and printed,
+   * and keeps being excluded when the list is generated again. Like every
+   * other change of a list, it is a regeneration sent with its base version.
+   */
+  async setExcluded(planUid: string, itemUid: string, excluded: boolean): Promise<void> {
+    await this.editList(planUid, (items) =>
+      items.map((item) => (item.uid === itemUid ? { ...item, excluded } : item)),
+    );
+  }
+
+  /**
+   * Adds a product by hand: an extra the recipes do not ask for (50 g of
+   * pepper). A new ingredient, unit or store is created in the user's
+   * catalog, as in a recipe. Returns the new product's uid.
+   */
+  async addManual(planUid: string, input: ManualShoppingItemInput): Promise<string> {
+    const uid = this.newId();
+    await this.editList(planUid, async (items, tx) => [
+      ...items,
+      await this.manualItem(tx, input, { uid, checked: false, checkedAt: null }),
+    ]);
+    return uid;
+  }
+
+  /**
+   * Changes a product added by hand. It keeps its uid and mark while it is
+   * still the same amount of the same thing; otherwise it is a new product,
+   * unmarked (the same rule as a regeneration).
+   */
+  async updateManual(
+    planUid: string,
+    itemUid: string,
+    input: ManualShoppingItemInput,
+  ): Promise<void> {
+    await this.editList(planUid, async (items, tx) => {
+      const before = items.find((item) => item.uid === itemUid && item.origin === 'manual');
+      if (!before) return items;
+      const units = await tx.query<LocalUnit>('units');
+      const draft = await this.manualItem(tx, input, before);
+      const same = sameShoppingAmount(draft, before, units);
+      const next = same ? draft : { ...draft, uid: this.newId(), checked: false, checkedAt: null };
+      return items.map((item) => (item.uid === itemUid ? next : item));
+    });
+  }
+
+  /** Deletes a product added by hand. Products of the recipes are excluded, not deleted. */
+  async removeManual(planUid: string, itemUid: string): Promise<void> {
+    await this.editList(planUid, (items) =>
+      items.filter((item) => !(item.uid === itemUid && item.origin === 'manual')),
+    );
+  }
+
+  /** Puts back a product added by hand that was just deleted ("Deshacer"). */
+  async restoreManual(planUid: string, item: LocalShoppingItem & { uid: string }): Promise<void> {
+    await this.editList(planUid, (items) =>
+      items.some((other) => other.uid === item.uid)
+        ? items
+        : [...items, { ...toItemState(item), origin: 'manual', sources: [] }],
+    );
   }
 
   /**
@@ -458,9 +581,15 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
       const theirs = remote.items?.map(toItemState) ?? null;
       // Marks made here count twice over: on the products the server also
       // has, and on the ones only this device's generation has.
+      // The user's choices made here ("Ya lo tengo", products added by hand)
+      // are kept over the server's copy, and the ones made there are added.
       const items = mergeShoppingMarks(
         reconcileShoppingList({
-          previous: mergeShoppingMarks(theirs ?? local, local, inputs.units),
+          previous: mergeShoppingMarks(
+            combineShoppingChoices(theirs ?? local, local, inputs.units),
+            local,
+            inputs.units,
+          ),
           lines,
           units: inputs.units,
           newId: this.newId,
@@ -474,9 +603,21 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
         remote.items !== null &&
         theirs !== null &&
         shoppingListIsCurrent(theirs, lines, inputs.units) &&
+        items.length === theirs.length &&
         items.every((item) => {
           const there = marks.get(item.uid);
-          return there?.checked === item.checked && there.checkedAt === item.checkedAt;
+          return (
+            there !== undefined &&
+            there.checked === item.checked &&
+            there.checkedAt === item.checkedAt &&
+            there.excluded === item.excluded &&
+            there.origin === item.origin &&
+            (item.origin === 'recipes' ||
+              (there.ingredientUid === item.ingredientUid &&
+                there.unitUid === item.unitUid &&
+                there.storeUid === item.storeUid &&
+                there.quantity.num * item.quantity.den === item.quantity.num * there.quantity.den))
+          );
         });
       if (nothingToSend && remote.items) {
         await tx.put<LocalShoppingList>('shoppingLists', {
@@ -524,6 +665,57 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
   };
 
   // ---------------------------------------------------------------------------
+
+  /** Applies a change of the user's choices to the list of a plan, as a regeneration. */
+  private async editList(
+    planUid: string,
+    edit: (
+      items: ShoppingListItemState[],
+      tx: LocalStore,
+    ) => ShoppingListItemState[] | Promise<ShoppingListItemState[]>,
+  ): Promise<void> {
+    const tables: TableName[] = [...new Set<TableName>([...this.tables, 'ingredients'])];
+    await this.store.transaction(tables, async (tx) => {
+      const plan = await tx.get<LocalPlan>('plans', planUid);
+      const list = await findList(tx, planUid);
+      if (!plan || plan.deletedAt !== null || !list) throw new ShoppingListNotFoundError(planUid);
+      const stored = (await itemsOf(tx, list.uid)).map(toItemState);
+      const edited = await edit(stored, tx);
+      await this.generateWithin(tx, plan, () => edited);
+    });
+    this.notifyChange();
+  }
+
+  /** A product added by hand, with its ingredient, unit and store resolved (or created). */
+  private async manualItem(
+    tx: LocalStore,
+    input: ManualShoppingItemInput,
+    identity: Pick<ShoppingListItemState, 'uid' | 'checked' | 'checkedAt'>,
+  ): Promise<ShoppingListItemState> {
+    if (!this.catalog) throw new Error('ShoppingListsRepository needs `catalog` to add products.');
+    const ingredient = await this.catalog.ingredients.resolveWithin(tx, input.ingredient);
+    const unit = await this.catalog.units.resolveWithin(tx, input.unit);
+    const store = input.store ? await this.catalog.stores.resolveWithin(tx, input.store) : null;
+    const quantity = reduceFraction(input.quantity);
+    const known = await tx.get<LocalUnit>('units', unit.uid);
+    return {
+      uid: identity.uid,
+      ingredientUid: ingredient.uid,
+      ingredientName: ingredient.name,
+      quantity,
+      unitUid: unit.uid,
+      unitName: shoppingUnitLabel(known ?? { name: unit.name }, quantity),
+      storeUid: store?.uid ?? null,
+      storeName: store?.name ?? null,
+      sources: [],
+      origin: 'manual',
+      excluded: false,
+      checked: identity.checked,
+      checkedAt: identity.checkedAt,
+      // Placed by `orderShoppingItems` when the list is reconciled.
+      sortOrder: Number.MAX_SAFE_INTEGER,
+    };
+  }
 
   private lines(plan: Pick<LocalPlan, 'meals'>, inputs: ListInputs): ShoppingListLine[] {
     // Far beyond any real plan; the server refuses longer lists.

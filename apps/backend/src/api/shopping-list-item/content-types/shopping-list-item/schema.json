@@ -86,6 +86,17 @@
       "type": "string",
       "maxLength": 120
     },
+    "origin": {
+      "type": "enumeration",
+      "enum": ["recipes", "manual"],
+      "required": true,
+      "default": "recipes"
+    },
+    "excluded": {
+      "type": "boolean",
+      "required": true,
+      "default": false
+    },
     "sources": {
       "type": "json",
       "required": true

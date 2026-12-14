@@ -16,9 +16,11 @@ import {
   isPlanDate,
   listPlanDates,
   localDateKey,
+  mealTypesWithoutCandidates,
   planEndDate,
-  planSlots,
+  planMealTypesOf,
   proposePlanName,
+  sortPlanMeals,
   type GeneratePlanResult,
   type PlanSlot,
   type PlanType,
@@ -64,6 +66,7 @@ import {
   type PlanDraftConfig,
   type PlanDraftMeal,
 } from '@/data';
+import { pantryReviewHref } from '../shopping/shopping-text';
 import { PageHeader } from '../shell/page-header';
 import { PlanGrid } from './plan-grid';
 import { hasPlanFilters, listText, mealTypeName } from './plan-text';
@@ -156,13 +159,41 @@ function validate(config: PlanDraftConfig): FieldErrors {
 
 const slotKey = (slot: PlanSlot): string => `${slot.date}|${slot.mealType}`;
 
-/** The meals belong to this configuration: same days and meal types. */
-function mealsMatch(config: PlanDraftConfig, meals: readonly PlanDraftMeal[] | null): boolean {
-  if (!meals || !isPlanDate(config.startDate) || !isPlanDate(config.endDate)) return false;
-  const expected = planSlots(listPlanDates(config.startDate, config.endDate), config.mealTypes);
+type MealsRange = NonNullable<PlanDraft['mealsFor']>;
+
+/**
+ * The meals still belong to this configuration, so the review can be opened
+ * again without generating: generated for the same dates, every one inside
+ * them, no slot twice, and using exactly the meal types the configuration
+ * has (adding or removing slots in the review keeps those in step). Drafts
+ * from before slots could be removed did not record the dates: there, every
+ * day must have a meal.
+ */
+function mealsMatch(
+  config: PlanDraftConfig,
+  meals: readonly PlanDraftMeal[] | null,
+  mealsFor: MealsRange | null | undefined,
+): boolean {
+  if (
+    !meals ||
+    meals.length === 0 ||
+    !isPlanDate(config.startDate) ||
+    !isPlanDate(config.endDate)
+  ) {
+    return false;
+  }
+  const dates = listPlanDates(config.startDate, config.endDate);
+  const sameRange = mealsFor
+    ? mealsFor.startDate === config.startDate && mealsFor.endDate === config.endDate
+    : dates.every((date) => meals.some((meal) => meal.date === date));
+  const slots = new Set(meals.map((meal) => `${meal.date}|${meal.mealType}`));
+  const used = new Set(meals.map((meal) => meal.mealType));
   return (
-    expected.length === meals.length &&
-    expected.every((slot, index) => slotKey(slot) === slotKey(meals[index] as PlanDraftMeal))
+    sameRange &&
+    slots.size === meals.length &&
+    meals.every((meal) => meal.date >= config.startDate && meal.date <= config.endDate) &&
+    used.size === config.mealTypes.length &&
+    config.mealTypes.every((mealType) => used.has(mealType))
   );
 }
 
@@ -205,8 +236,10 @@ function PlanWizard({ initialDraft, recipes, mealTypes, focusOnMount }: PlanWiza
     () => initialDraft?.config ?? defaultConfig(today),
   );
   const [meals, setMeals] = useState<PlanDraftMeal[] | null>(() => initialDraft?.meals ?? null);
+  const [mealsFor, setMealsFor] = useState<MealsRange | null>(() => initialDraft?.mealsFor ?? null);
   const [phase, setPhase] = useState<Phase>(() =>
-    initialDraft?.step === 'review' && mealsMatch(initialDraft.config, initialDraft.meals)
+    initialDraft?.step === 'review' &&
+    mealsMatch(initialDraft.config, initialDraft.meals, initialDraft.mealsFor)
       ? 'review'
       : 'configure',
   );
@@ -235,15 +268,30 @@ function PlanWizard({ initialDraft, recipes, mealTypes, focusOnMount }: PlanWiza
   useEffect(() => {
     if (!started || !keepsDraft.current) return;
     void planDrafts
-      .save({ config, meals, step: phase === 'review' && meals ? 'review' : 'configure' })
+      .save({ config, meals, mealsFor, step: phase === 'review' && meals ? 'review' : 'configure' })
       // The draft is a convenience: failing to store it must not break the wizard.
       .catch(() => undefined);
-  }, [started, config, meals, phase, planDrafts]);
+  }, [started, config, meals, mealsFor, phase, planDrafts]);
 
   useEffect(() => {
     if (shouldFocus.current) heading.current?.focus();
     shouldFocus.current = true;
   }, [phase]);
+
+  // In the review the slots are the meals: the plan's meal types are the ones
+  // they use (a meal type added to a day joins; one no day has leaves).
+  const catalogKeys = useMemo(() => mealTypes.map((item) => item.key), [mealTypes]);
+  useEffect(() => {
+    if (phase !== 'review' || !meals) return;
+    const types = planMealTypesOf(meals, catalogKeys);
+    setConfig((current) =>
+      types.length === 0 ||
+      (types.length === current.mealTypes.length &&
+        types.every((type, index) => current.mealTypes[index] === type))
+        ? current
+        : withChange(current, { mealTypes: types }),
+    );
+  }, [phase, meals, catalogKeys]);
 
   const change = (patch: Partial<PlanDraftConfig>) => {
     setConfig((current) => withChange(current, patch));
@@ -268,6 +316,7 @@ function PlanWizard({ initialDraft, recipes, mealTypes, focusOnMount }: PlanWiza
       return;
     }
     setMeals(result.meals);
+    setMealsFor({ startDate: config.startDate, endDate: config.endDate });
     setPhase('review');
     announce(
       `Plan generado: ${plural(filled, 'comida', 'comidas')} en ${formatPlanLength(config.startDate, config.endDate)}`,
@@ -314,7 +363,8 @@ function PlanWizard({ initialDraft, recipes, mealTypes, focusOnMount }: PlanWiza
           ? 'Plan creado'
           : 'Plan creado en este dispositivo. Se enviará al reconectar.',
       });
-      router.replace(`/despensa/plan/?id=${plan.uid}`);
+      // Next: what is already at home and what else to buy (USER_FLOWS §6).
+      router.replace(pantryReviewHref(plan.uid, { fromNewPlan: true }));
     } catch (error) {
       keepsDraft.current = true;
       setAccepting(false);
@@ -333,6 +383,27 @@ function PlanWizard({ initialDraft, recipes, mealTypes, focusOnMount }: PlanWiza
   const validDates = isPlanDate(config.startDate) && isPlanDate(config.endDate);
   const filtered = hasPlanFilters(config.filters);
   const emptyNames = (generation?.emptyMealTypes ?? []).map((key) => mealTypeName(names, key));
+  const catalogOrder = catalogKeys;
+  // In the review, from the meals as they are now: slots added or removed change them.
+  const emptyInReview = meals
+    ? mealTypesWithoutCandidates(config.mealTypes, recipes, config.filters)
+        .filter((key) => meals.some((meal) => meal.mealType === key && meal.recipeUid === null))
+        .map((key) => mealTypeName(names, key))
+    : [];
+  const repeatsInReview =
+    generation?.hasRepeats === true &&
+    meals !== null &&
+    new Set(meals.flatMap((meal) => meal.recipeUid ?? [])).size <
+      meals.filter((meal) => meal.recipeUid !== null).length;
+
+  /**
+   * Changes the slots of the plan in review, from the latest meals (an
+   * "undo" may run after other changes); the meal types follow them.
+   */
+  const writeMeals = (edit: (current: PlanDraftMeal[]) => PlanDraftMeal[]) => {
+    setAcceptError(null);
+    setMeals((current) => sortPlanMeals(edit(current ?? []), catalogOrder));
+  };
 
   const discardDialog = (
     <ConfirmDialog
@@ -451,18 +522,19 @@ function PlanWizard({ initialDraft, recipes, mealTypes, focusOnMount }: PlanWiza
         <StepHeading step={3} ref={heading} title="Revisa tu plan" />
         <p className="max-w-[65ch] text-base text-fg-muted">
           Plan {formatPlanRange(config.startDate, config.endDate)}. Cambia la receta de cualquier
-          espacio: búscala por nombre o genera otra al azar. Lo que hagas se guarda en este
-          dispositivo hasta que aceptes el plan.
+          espacio: búscala por nombre o genera otra al azar. También puedes agregar una comida a un
+          día o quitar las que no quieras. Lo que hagas se guarda en este dispositivo hasta que
+          aceptes el plan.
         </p>
 
-        {emptyNames.length > 0 ? (
+        {emptyInReview.length > 0 ? (
           <Alert variant="info" announce="none">
-            No hay recetas de {listText(emptyNames)}
+            No hay recetas de {listText(emptyInReview)}
             {filtered ? ' que cumplan los filtros' : ''}. Esos espacios quedaron vacíos; puedes
             llenarlos a mano.
           </Alert>
         ) : null}
-        {generation?.hasRepeats ? (
+        {repeatsInReview ? (
           <Alert variant="info" announce="none">
             Algunas recetas se repiten porque no había suficientes distintas.
           </Alert>
@@ -497,6 +569,20 @@ function PlanWizard({ initialDraft, recipes, mealTypes, focusOnMount }: PlanWiza
               (current ?? []).map((meal) =>
                 slotKey(meal) === slotKey(slot) ? { ...meal, recipeUid } : meal,
               ),
+            );
+          }}
+          onAdd={(slot, recipeUid) => {
+            writeMeals((current) => [
+              ...current.filter((meal) => slotKey(meal) !== slotKey(slot)),
+              { date: slot.date, mealType: slot.mealType, recipeUid },
+            ]);
+          }}
+          onRemove={(slot) => {
+            // The plan keeps at least one meal.
+            writeMeals((current) =>
+              current.length <= 1
+                ? current
+                : current.filter((meal) => slotKey(meal) !== slotKey(slot)),
             );
           }}
         />
@@ -548,7 +634,7 @@ function PlanWizard({ initialDraft, recipes, mealTypes, focusOnMount }: PlanWiza
     );
   }
 
-  const canReturn = mealsMatch(config, meals);
+  const canReturn = mealsMatch(config, meals, mealsFor);
 
   return (
     <form noValidate onSubmit={submit} className="mt-5 flex max-w-180 flex-col gap-6">

@@ -12,7 +12,7 @@ import {
   SHOPPING_LIST_UID,
   SHOPPING_LISTS_TABLE,
 } from './models';
-import { toSource, type ItemRow } from './serialize';
+import { storedExcluded, storedOrigin, toSource, type ItemRow } from './serialize';
 
 /** State of the "bought" mark of a product. */
 export interface Mark {
@@ -63,6 +63,8 @@ function sameContent(row: ItemRow, { item, mark }: ItemWrite): boolean {
     row.unitName === item.unitName &&
     (row.storeUid ?? null) === item.storeUid &&
     (row.storeName ?? null) === item.storeName &&
+    storedOrigin(row) === item.origin &&
+    storedExcluded(row) === item.excluded &&
     row.sortOrder === item.sortOrder &&
     stored.checked === mark.checked &&
     (stored.checkedAt?.getTime() ?? null) === (mark.checkedAt?.getTime() ?? null) &&
@@ -79,9 +81,10 @@ const FOREIGN_ITEM = 'Este identificador de producto no se puede usar.';
  * to write (docs/API_SPECIFICATION.md §7). One query whatever the number of
  * products; nothing is written here.
  *
- * - A uid the list already has is rewritten only when something differs. Its
- *   mark is the one with the latest `checkedAt` between the stored and the
- *   sent one; a product sent without `checkedAt` keeps the stored mark.
+ * - A uid the list already has is rewritten only when something differs,
+ *   `origin` and `excluded` included. Its mark is the one with the latest
+ *   `checkedAt` between the stored and the sent one; a product sent without
+ *   `checkedAt` keeps the stored mark.
  * - A uid the list had and deleted in an earlier regeneration comes back to
  *   life under the same rule.
  * - A uid that exists anywhere else (another list, another user) is refused.
@@ -145,6 +148,8 @@ const ITEM_COLUMNS = [
   'unit_name',
   'store_uid',
   'store_name',
+  'origin',
+  'excluded',
   'sources',
   'checked',
   'checked_at',
@@ -155,6 +160,7 @@ const ITEM_COLUMNS = [
 const ITEM_CASTS: Partial<Record<(typeof ITEM_COLUMNS)[number], string>> = {
   quantity_num: 'integer',
   quantity_den: 'integer',
+  excluded: 'boolean',
   sources: 'jsonb',
   checked: 'boolean',
   checked_at: 'timestamp',
@@ -170,6 +176,8 @@ const itemValues = ({ item, mark }: ItemWrite): unknown[] => [
   item.unitName,
   item.storeUid,
   item.storeName,
+  item.origin,
+  item.excluded,
   JSON.stringify(item.sources.map(toSource)),
   mark.checked,
   mark.checkedAt,
@@ -347,6 +355,8 @@ export function assertShoppingLayout(app: Core.Strapi): void {
     ['unitName', 'unit_name'],
     ['storeUid', 'store_uid'],
     ['storeName', 'store_name'],
+    ['origin', 'origin'],
+    ['excluded', 'excluded'],
     ['sources', 'sources'],
     ['checked', 'checked'],
     ['checkedAt', 'checked_at'],

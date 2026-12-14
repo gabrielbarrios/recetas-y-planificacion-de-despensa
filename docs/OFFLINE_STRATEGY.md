@@ -161,6 +161,8 @@ La lista es un dato derivado del plan, así que se trata distinto a lo que escri
 - **Orden de la cola:** la lista espera a que su plan no tenga operaciones pendientes y las marcas esperan a su lista. El feed no garantiza que el padre llegue antes que el hijo.
 - **Regeneración:** un producto conserva `uid` y marca si no cambian ingrediente, tienda, familia de unidades ni cantidad; si cambia la cantidad, es un producto nuevo sin marcar.
 
+**Validación de despensa (13 dic 2026).** Cada producto lleva `origin` (`recipes` o `manual`) y `excluded`. Excluir, agregar o editar un producto a mano es una regeneración de la lista con su `baseVersion`. Al regenerar se conservan los `manual` y `excluded` por clave de producto aunque cambie la cantidad. Al resolver un conflicto de la lista se combinan los `manual` locales y remotos, así que uno eliminado aquí que siga en el servidor puede reaparecer. Un cliente que no conoce estos campos y regenera la lista vuelve a incluir los excluidos y quita los `manual`.
+
 Límite conocido: el `409` trae solo la cabecera, así que una marca hecha en otro dispositivo sobre un producto que aquí se recreó por cambio de cantidad se pierde.
 
 ## 8. Estado de sincronización visible

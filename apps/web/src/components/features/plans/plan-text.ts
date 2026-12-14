@@ -18,6 +18,25 @@ export function slotLabel(slot: PlanSlot, names: MealTypeNames): string {
   return `${mealTypeName(names, slot.mealType)} del ${formatDayName(slot.date)}`;
 }
 
+/** «Quitar postre del viernes 11 de diciembre»: the name of "Quitar" in a slot. */
+export function removeSlotLabel(slot: PlanSlot, names: MealTypeNames): string {
+  return `Quitar ${mealTypeName(names, slot.mealType).toLocaleLowerCase('es-MX')} del ${formatDayName(slot.date)}`;
+}
+
+/**
+ * «Agregar espacio: Postre del viernes 11 de diciembre»: a missing slot of the
+ * plan table. Not «Agregar comida al…», which is the action of the whole day
+ * (and would read the same for the meal type "Comida").
+ */
+export function addSlotLabel(slot: PlanSlot, names: MealTypeNames): string {
+  return `Agregar espacio: ${slotLabel(slot, names)}`;
+}
+
+/** «Agregar comida al martes 8 de diciembre»: "Agregar comida" of a day. */
+export function addMealLabel(date: string): string {
+  return `Agregar comida al ${formatDayName(date)}`;
+}
+
 /** «Comida, Cena y Postre». */
 export function listText(items: readonly string[]): string {
   if (items.length <= 1) return items.join('');

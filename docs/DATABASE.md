@@ -303,7 +303,9 @@ Registro propio (no componente) porque cada producto se marca de forma independi
 | `unitName` | `unit_name` | texto, máx. 120 | Copia |
 | `storeUid` | `store_uid` | UUID, nulo | Nulo = "Sin asignar" |
 | `storeName` | `store_name` | texto, máx. 120, nulo | Copia. Nulo si y solo si `storeUid` es nulo |
-| `sources` | `sources` | JSON | Lista de `{ recipeUid, recipeName, date, mealType, quantityText, unitName }`, entre 1 y 500. Cada `recipeUid` es una receta del plan al escribir |
+| `origin` | `origin` | enum `recipes`, `manual` | Por defecto `recipes`. `manual`: agregado a mano al validar la despensa, sin receta detrás (`CHECK`, §5) |
+| `excluded` | `excluded` | booleano | Por defecto `false`. `true`: el usuario ya lo tiene en casa; sigue en la lista pero no se compra |
+| `sources` | `sources` | JSON | Lista de `{ recipeUid, recipeName, date, mealType, quantityText, unitName }`: entre 1 y 500 en un producto `recipes`, vacía (`[]`) en uno `manual`. Cada `recipeUid` es una receta del plan al escribir |
 | `checked` | `checked` | booleano | Por defecto `false` |
 | `checkedAt` | `checked_at` | fecha y hora, nulo | Cuándo se marcó por última vez; decide entre marcas simultáneas |
 | `sortOrder` | `sort_order` | entero | Orden dentro de la lista |
@@ -313,8 +315,10 @@ Más los campos comunes, incluido `owner_id` (el mismo de la lista), que es lo q
 Cada producto tiene su propia `version` y su propio `changeSeq`, y viaja en el feed como `shopping-list-item`. Se escribe de tres formas:
 
 - **Con su lista** (`PUT /shopping-lists/:uid`, `src/shopping/items.ts`): una consulta lee los productos afectados y se escriben con un `INSERT` de varias filas (nuevos), un `UPDATE … FROM (VALUES …)` (modificados y revividos) y un `UPDATE` de borrado lógico (los que ya no vienen): tres sentencias sea cual sea el número de productos, hasta 1000. Un producto sin cambios no se escribe. El arranque comprueba con `assertShoppingLayout` que Strapi sigue generando esas tablas y columnas.
-- **Al marcarlo** (`PATCH /shopping-list-items/:uid`, `src/shopping/check.ts`): solo `checked`, `checkedAt` y los campos de control.
+- **Al marcarlo** (`PATCH /shopping-list-items/:uid`, `src/shopping/check.ts`): solo `checked`, `checkedAt` y los campos de control. Nunca toca `origin` ni `excluded`.
 - **Al eliminar su plan**: borrado lógico de todos los productos vivos de la lista.
+
+**`origin` y `excluded` en bases con datos.** Se agregaron después de desplegar la Fase 5. Strapi agrega las columnas vacías (`NULL`) y no les pone valor por defecto en la base (si lo hiciera, su sincronización de schema vería una diferencia en cada arranque, porque PostgreSQL guarda `'recipes'::character varying`). Por eso `ensureIndexes` (`src/bootstrap/indexes.ts`), dentro del bloqueo de arranque y **antes** de crear los `CHECK`, ejecuta `UPDATE shopping_list_items SET origin = COALESCE(origin, 'recipes'), excluded = COALESCE(excluded, false) WHERE origin IS NULL OR excluded IS NULL`: todo producto anterior salió de las recetas y no estaba excluido. Es idempotente; después del primer arranque no toca ninguna fila. El backend además lee un `NULL` como `recipes` y `false` (`storedOrigin`, `storedExcluded` en `src/shopping/serialize.ts`), para las filas que inserte la versión anterior mientras convivan las dos durante un despliegue; esas se rellenan en el siguiente arranque.
 
 ### device-token
 
@@ -390,6 +394,7 @@ La sincronización de schema de Strapi solo elimina los índices que ella misma 
 | `shopping_lists` | `shopping_lists_plan_live_uq` | `UNIQUE (plan_id) WHERE deleted_at IS NULL` | Una lista viva por plan |
 | `shopping_list_items` | `shopping_list_items_list_sort_idx` | `(list_id, sort_order)` | Productos de una lista en su orden (respuesta del `PUT`) |
 | `shopping_list_items` | `shopping_list_items_quantity_ck` | `CHECK (quantity_num > 0 AND quantity_den > 0)` | Integridad de las cantidades |
+| `shopping_list_items` | `shopping_list_items_origin_ck` | `CHECK (origin IN ('recipes', 'manual') AND (origin <> 'manual' OR sources = '[]'::jsonb))` | Dos orígenes; un producto agregado a mano no lleva orígenes de receta. Un `NULL` pasa a propósito (filas de la versión anterior durante un despliegue). Se crea después de rellenar los nulos |
 
 Las restricciones `CHECK` se crean igual que los índices, comprobando antes en `pg_constraint` (PostgreSQL no tiene `ADD CONSTRAINT IF NOT EXISTS`). La sincronización de schema de Strapi no toca las restricciones `CHECK`: verificado reiniciando el servidor y comprobando que sigue ahí y que rechaza una fila con cantidad 0.
 

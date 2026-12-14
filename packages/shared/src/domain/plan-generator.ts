@@ -15,7 +15,7 @@
  *   or sends the user back to the filters.
  * - A meal type without any recipe leaves its slots empty and is reported.
  */
-import type { PlanDate } from './plan';
+import { addDays, type PlanDate } from './plan';
 import type { RecipeCost, RecipeDifficulty } from './recipe';
 import { EMPTY_RECIPE_FILTERS, createRecipeMatcher, type FilterableRecipe } from './recipe-filters';
 
@@ -419,11 +419,10 @@ export function replacePlanSlot(input: ReplaceSlotInput): ReplaceSlotResult {
         usage.set(meal.recipeUid, (usage.get(meal.recipeUid) ?? 0) + 1);
       }
     });
-    const typesPerDay = new Set(meals.map((meal) => meal.mealType)).size;
     recipeUid = pickRepeat(
       used,
       meals.map((meal) => meal.recipeUid),
-      neighbours(index, meals.length, typesPerDay),
+      mealNeighbours(meals, index),
       usage,
       random,
     );
@@ -433,4 +432,176 @@ export function replacePlanSlot(input: ReplaceSlotInput): ReplaceSlotResult {
   }
   meals[index] = { ...(meals[index] as GeneratedMeal), recipeUid };
   return { meals, recipeUid, changed: true, repeated };
+}
+
+// ---------------------------------------------------------------------------
+// Slots added and removed by hand
+// ---------------------------------------------------------------------------
+
+/**
+ * Indexes of the meals next to `meals[index]` in a plan whose days may have
+ * different meals: the meal right before and after it on the same day, and
+ * the same meal type on the day before and the day after.
+ */
+function mealNeighbours(meals: readonly PlanSlot[], index: number): number[] {
+  const meal = meals[index];
+  if (!meal) return [];
+  const previousDay = addDays(meal.date, -1);
+  const nextDay = addDays(meal.date, 1);
+  const sameDay = meals.flatMap((other, position) => (other.date === meal.date ? position : []));
+  const at = sameDay.indexOf(index);
+  const result = [sameDay[at - 1], sameDay[at + 1]].filter(
+    (position): position is number => position !== undefined,
+  );
+  meals.forEach((other, position) => {
+    if (
+      other.mealType === meal.mealType &&
+      (other.date === previousDay || other.date === nextDay)
+    ) {
+      result.push(position);
+    }
+  });
+  return result;
+}
+
+const slotId = (slot: PlanSlot): string => `${slot.date}|${slot.mealType}`;
+
+/**
+ * Meals day by day and, inside a day, in the order of `mealTypeOrder` (the
+ * catalog's). Meal types the order does not know go last, by key.
+ */
+export function sortPlanMeals<T extends PlanSlot>(
+  meals: readonly T[],
+  mealTypeOrder: readonly string[],
+): T[] {
+  const position = new Map(mealTypeOrder.map((mealType, index) => [mealType, index]));
+  const rank = (mealType: string) => position.get(mealType) ?? Number.MAX_SAFE_INTEGER;
+  return meals
+    .slice()
+    .sort(
+      (a, b) =>
+        (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) ||
+        rank(a.mealType) - rank(b.mealType) ||
+        (a.mealType < b.mealType ? -1 : a.mealType > b.mealType ? 1 : 0),
+    );
+}
+
+/**
+ * The meal types of a plan whose slots are its meals: the ones at least one
+ * day has, in the order of `mealTypeOrder`. A plan always keeps one (see
+ * `removePlanSlot`), so the result is never empty for a valid plan.
+ */
+export function planMealTypesOf(
+  meals: readonly PlanSlot[],
+  mealTypeOrder: readonly string[],
+): string[] {
+  const used = new Set(meals.map((meal) => meal.mealType));
+  const known = mealTypeOrder.filter((mealType) => used.has(mealType));
+  const unknown = [...used].filter((mealType) => !mealTypeOrder.includes(mealType)).sort();
+  return [...known, ...unknown];
+}
+
+/** Meal types of `mealTypeOrder` that `date` does not have yet: what "Agregar comida" offers. */
+export function missingMealTypes(
+  meals: readonly PlanSlot[],
+  date: PlanDate,
+  mealTypeOrder: readonly string[],
+): string[] {
+  const taken = new Set(meals.filter((meal) => meal.date === date).map((meal) => meal.mealType));
+  return mealTypeOrder.filter((mealType) => !taken.has(mealType));
+}
+
+/** Meal types for which no candidate passes the filters: their slots can only stay empty. */
+export function mealTypesWithoutCandidates(
+  mealTypes: readonly string[],
+  candidates: readonly PlanCandidate[],
+  filters?: PlanGeneratorFilters | null,
+): string[] {
+  const eligible = eligibleCandidates(candidates, filters);
+  return Array.from(new Set(mealTypes)).filter(
+    (mealType) => !eligible.some((recipe) => recipe.mealTypes.includes(mealType)),
+  );
+}
+
+export interface AddSlotInput {
+  meals: readonly GeneratedMeal[];
+  /** The day and meal type to add; nothing changes if the plan already has it. */
+  slot: PlanSlot;
+  /** Catalog order of meal types, to place the new meal inside its day. */
+  mealTypeOrder: readonly string[];
+  candidates: readonly PlanCandidate[];
+  filters?: PlanGeneratorFilters | null;
+  random?: RandomSource;
+}
+
+export interface AddSlotResult {
+  /** A new list in plan order; the other meals are the same objects as before. */
+  meals: GeneratedMeal[];
+  /** False when the plan already had that slot. */
+  added: boolean;
+  /** Recipe chosen for the new slot; null when no recipe of that meal type passes the filters. */
+  recipeUid: string | null;
+  /** The recipe is also somewhere else in the plan (there was no unused one). */
+  repeated: boolean;
+}
+
+/**
+ * Adds one slot to a plan ("Agregar comida": a dessert on Tuesday) and fills
+ * it the way "Generar otra" would: a recipe of that meal type that passes the
+ * filters and, while there is one, is not used anywhere else in the plan.
+ * Without any, the slot is added empty. The rest of the plan is not touched.
+ */
+export function addPlanSlot(input: AddSlotInput): AddSlotResult {
+  const key = slotId(input.slot);
+  if (input.meals.some((meal) => slotId(meal) === key)) {
+    return { meals: input.meals.slice(), added: false, recipeUid: null, repeated: false };
+  }
+  const meals = sortPlanMeals(
+    [...input.meals, { date: input.slot.date, mealType: input.slot.mealType, recipeUid: null }],
+    input.mealTypeOrder,
+  );
+  const filled = replacePlanSlot({
+    meals,
+    slot: input.slot,
+    candidates: input.candidates,
+    filters: input.filters,
+    random: input.random,
+  });
+  return {
+    meals: filled.meals,
+    added: true,
+    recipeUid: filled.recipeUid,
+    repeated: filled.repeated,
+  };
+}
+
+/** Whether a slot can be removed: it exists and it is not the last one of the plan. */
+export function canRemovePlanSlot(meals: readonly PlanSlot[], slot: PlanSlot): boolean {
+  const key = slotId(slot);
+  return meals.length > 1 && meals.some((meal) => slotId(meal) === key);
+}
+
+export interface RemoveSlotResult<T extends PlanSlot> {
+  /** The plan without the slot; the same list content when nothing was removed. */
+  meals: T[];
+  /** The slot as it was, to undo; null when nothing was removed. */
+  removed: T | null;
+}
+
+/**
+ * Takes one slot out of a plan ("no dessert on Friday"). A day may end up
+ * without meals, but the plan keeps at least one slot: removing the last one
+ * does nothing (the API needs at least one meal type, and a plan without
+ * meals has nothing to plan).
+ */
+export function removePlanSlot<T extends PlanSlot>(
+  meals: readonly T[],
+  slot: PlanSlot,
+): RemoveSlotResult<T> {
+  if (!canRemovePlanSlot(meals, slot)) return { meals: meals.slice(), removed: null };
+  const key = slotId(slot);
+  return {
+    meals: meals.filter((meal) => slotId(meal) !== key),
+    removed: meals.find((meal) => slotId(meal) === key) ?? null,
+  };
 }

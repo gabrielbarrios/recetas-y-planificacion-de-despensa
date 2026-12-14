@@ -1,5 +1,5 @@
 // @vitest-environment node
-import type { OutboxOperation } from '@despensa/shared';
+import { parseQuantity, type OutboxOperation, type Quantity } from '@despensa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestWorkspace, draft, line, type TestWorkspace } from '@/test/harness';
 import { addRecipeWith, itemNamed, listItems, lunchAndDinner, readItems } from '@/test/shopping';
@@ -99,6 +99,8 @@ describe('shopping lists against the fake server', () => {
               unitName: 'ml',
               storeUid: null,
               storeName: null,
+              origin: 'recipes',
+              excluded: false,
               sources: [
                 {
                   recipeUid: atole.uid,
@@ -593,6 +595,120 @@ describe('shopping lists against the fake server', () => {
       expect((await localList(plan.uid)).list).toMatchObject({ version: 2, syncState: 'synced' });
       // The server's list is not what the plan needs now: the screen offers "Actualizar lista".
       expect(await ws.shoppingLists.isOutdated(plan.uid)).toBe(true);
+    });
+  });
+
+  describe('pantry review and slots', () => {
+    const amount = (text: string): Quantity => {
+      const parsed = parseQuantity(text);
+      if (!parsed.ok) throw new Error(text);
+      return parsed.value;
+    };
+
+    it('offline: "No lo necesito" and a product added by hand travel in the list and stay', async () => {
+      const { plan, list, items } = await syncedPlan();
+      const radishes = itemNamed(items, '12 piezas de rábano');
+      offline();
+      await ws.shoppingLists.setExcluded(plan.uid, radishes.uid, true);
+      const added = await ws.shoppingLists.addManual(plan.uid, {
+        ingredient: { name: 'Chile piquín molido extra' },
+        quantity: amount('50'),
+        unit: { name: 'Gramo' },
+        store: null,
+      });
+      expect((await ws.engine.runCycle()).outcome).toBe('retry');
+      ws.server.calls.length = 0;
+
+      online();
+      const result = await ws.engine.runCycle();
+
+      expect(result).toMatchObject({ outcome: 'completed', failed: 0, conflicts: 0 });
+      // One PUT with the whole list (both changes compacted) and the new
+      // ingredient, in any order: the server does not check catalog uids of a list.
+      expect(
+        ws.server.calls
+          .filter((call) => call.method === 'PUT')
+          .map((call) => call.path.split('/')[1])
+          .sort(),
+      ).toEqual(['ingredients', 'shopping-lists']);
+      const remote = serverItems(list.uid);
+      expect(remote.find((item) => item.uid === radishes.uid)).toMatchObject({
+        excluded: true,
+        origin: 'recipes',
+      });
+      expect(remote.find((item) => item.uid === added)).toMatchObject({
+        origin: 'manual',
+        excluded: false,
+        sources: [],
+        ingredientName: 'Chile piquín molido extra',
+      });
+      const after = await localList(plan.uid);
+      expect(after.list).toMatchObject({ version: 2, syncState: 'synced' });
+      expect(after.items.find((item) => item.uid === added)).toMatchObject({
+        origin: 'manual',
+        syncState: 'synced',
+      });
+      expect(after.items.find((item) => item.uid === radishes.uid)?.excluded).toBe(true);
+    });
+
+    it('removing and adding slots sends the plan with its meal types and the list after it', async () => {
+      const { plan, list, sopa } = await syncedPlan();
+      ws.server.calls.length = 0;
+
+      await ws.plans.removeMeal(plan.uid, SLOT_DINNER);
+      await ws.plans.addMeal(plan.uid, { date: '2026-12-07', mealType: 'postre' }, null);
+      const result = await ws.engine.runCycle();
+
+      expect(result).toMatchObject({ outcome: 'completed', failed: 0, conflicts: 0 });
+      const [planPut, listPut] = ws.server.calls.filter((call) => call.method === 'PUT');
+      expect(planPut?.path).toBe(`/pantry-plans/${plan.uid}`);
+      expect((planPut?.body as { data: { mealTypes: string[] } }).data).toMatchObject({
+        mealTypes: ['comida', 'postre'],
+        meals: [
+          { date: '2026-12-07', mealType: 'comida', recipeUid: sopa.uid },
+          { date: '2026-12-07', mealType: 'postre', recipeUid: null },
+        ],
+      });
+      expect(listPut?.path).toBe(`/shopping-lists/${list.uid}`);
+      expect(readItems(serverItems(list.uid))).toEqual([
+        '1 paquete de fideo',
+        '2 piezas de jitomate',
+      ]);
+    });
+
+    it('generated again there while the pantry was reviewed here: the review is kept, nothing is shown', async () => {
+      const { plan, list, items } = await syncedPlan();
+      // The other device generated the list again and bought the noodles.
+      const noodles = itemNamed(items, '1 paquete de fideo');
+      ws.server.remoteCheck(noodles.uid, true, '2999-01-01T00:00:00.000Z');
+      ws.server.remoteRegenerate(list.uid);
+      // Here, without knowing: radishes are at home and pepper is added.
+      await ws.shoppingLists.setExcluded(
+        plan.uid,
+        itemNamed(items, '12 piezas de rábano').uid,
+        true,
+      );
+      const added = await ws.shoppingLists.addManual(plan.uid, {
+        ingredient: { name: 'Pimienta' },
+        quantity: amount('50'),
+        unit: { name: 'Gramo' },
+        store: null,
+      });
+
+      const result = await ws.engine.runCycle();
+
+      expect(result).toMatchObject({ outcome: 'completed', failed: 0, conflicts: 0 });
+      expect(await problems()).toEqual([]);
+      expect(await ws.outbox()).toEqual([]);
+      const after = await localList(plan.uid);
+      expect(itemNamed(after.items, '12 piezas de rábano').excluded).toBe(true);
+      expect(itemNamed(after.items, '50 g de pimienta negra')).toMatchObject({
+        uid: added,
+        origin: 'manual',
+      });
+      expect(itemNamed(after.items, '1 paquete de fideo').checked).toBe(true);
+      expect(readItems(serverItems(list.uid))).toEqual(readItems(after.items));
+      expect(serverItems(list.uid).find((item) => item.uid === added)?.origin).toBe('manual');
     });
   });
 

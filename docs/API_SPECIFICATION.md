@@ -544,6 +544,8 @@ Una lista son dos recursos sincronizables: la **cabecera** (`shopping-list`) y c
   "quantity": { "num": 3, "den": 2 },              // fracción reducida, sin `text`
   "unitUid": "…", "unitName": "Taza",
   "storeUid": null, "storeName": null,              // los dos o ninguno
+  "origin": "recipes",                              // `recipes` | `manual`
+  "excluded": false,                                // ya está en casa: no se compra
   "sources": [ { "recipeUid": "…", "recipeName": "Arroz rojo", "date": "2026-12-07",
                  "mealType": "comida", "quantityText": "1 1/2", "unitName": "Taza" } ],
   "checked": false, "checkedAt": null, "sortOrder": 0 }
@@ -561,9 +563,16 @@ No hay `GET`, ni `DELETE` de listas o de productos: se leen por `GET /sync/chang
 
 **`PUT /shopping-lists/:uid`**
 
-Cada producto de `items` lleva `uid`, `ingredientUid`, `ingredientName`, `quantity: { num, den }`, `unitUid`, `unitName`, `storeUid`, `storeName`, `sources[]`, `checked` (opcional, `false`), `checkedAt` (opcional) y `sortOrder`. `items` puede ir vacío.
+Cada producto de `items` lleva `uid`, `ingredientUid`, `ingredientName`, `quantity: { num, den }`, `unitUid`, `unitName`, `storeUid`, `storeName`, `origin` (opcional, `recipes`), `excluded` (opcional, `false`), `sources[]` (opcional, `[]`), `checked` (opcional, `false`), `checkedAt` (opcional) y `sortOrder`. `items` puede ir vacío.
 
-Validación de estructura (`422 VALIDATION_ERROR`, rutas relativas a `data`): `planUid` y `generatedAt` obligatorios; máximo 1000 productos (`items`); `uid` de producto sin repetir (`items.N.uid`, el segundo); nombres obligatorios de máximo 120 caracteres; cantidad con numerador y denominador enteros mayores que cero; tienda con identificador y nombre, o ninguno (`items.N.storeName`); entre 1 y 500 orígenes por producto (`items.N.sources`); `sortOrder` entero no negativo; `checkedAt` y `generatedAt` en ISO 8601 con zona.
+**Validación de despensa: `origin` y `excluded`.** Después de generar la lista, el usuario la revisa: quita lo que ya tiene en casa y agrega lo que ninguna receta pide.
+
+- `origin: "recipes"` (por defecto): el producto sale de las recetas del plan y lleva al menos un origen en `sources`.
+- `origin: "manual"`: el usuario lo agregó a mano (p. ej. 50 g de pimienta). **No lleva orígenes** (`sources: []`) y no tiene que estar relacionado con ninguna receta del plan. Por lo demás sigue las mismas reglas que cualquier producto: estructura, límites, `uid` propio de esta lista, propiedad por el usuario de la sesión, y se marca con `PATCH`. `ingredientUid` y `unitUid` siguen siendo identificadores que el servidor no comprueba contra el catálogo.
+- `excluded: true`: el usuario ya lo tiene en casa. El producto **se queda en la lista** (para poder volver a incluirlo) pero no se compra. Aplica a los dos orígenes.
+- Un cliente anterior a estos campos no los envía y recibe los valores por defecto. Como el `PUT` reemplaza la lista completa, si ese cliente regenera una lista con productos excluidos, quedan incluidos otra vez (`excluded: false`); lo mismo con cualquier campo que no envíe.
+
+Validación de estructura (`422 VALIDATION_ERROR`, rutas relativas a `data`): `planUid` y `generatedAt` obligatorios; máximo 1000 productos (`items`); `uid` de producto sin repetir (`items.N.uid`, el segundo); nombres obligatorios de máximo 120 caracteres; cantidad con numerador y denominador enteros mayores que cero; tienda con identificador y nombre, o ninguno (`items.N.storeName`); `origin` es `recipes` o `manual` (`items.N.origin`) y `excluded` es booleano (`items.N.excluded`); un producto `recipes` lleva entre 1 y 500 orígenes y uno `manual` ninguno (`items.N.sources` en los dos casos); `sortOrder` entero no negativo; `checkedAt` y `generatedAt` en ISO 8601 con zona.
 
 Reglas que necesitan la base, dentro de la transacción y en este orden. Ninguna escribe ni consume número de secuencia cuando falla:
 
@@ -571,7 +580,7 @@ Reglas que necesitan la base, dentro de la transacción y en este orden. Ninguna
 |---|---|
 | El plan (`planUid`) es del usuario y está vivo | `422 REFERENCE_NOT_FOUND`, `details: [{ path: "planUid", message }]`. La respuesta es idéntica para un plan que no existe, uno eliminado y uno de otro usuario |
 | Una lista no cambia de plan | `422 VALIDATION_ERROR` en `planUid` |
-| Cada `sources[].recipeUid` es una receta asignada a alguna comida del plan | `422 REFERENCE_NOT_FOUND`, un elemento por origen que falla (`items.N.sources.M.recipeUid`), máximo 50 elementos, todos con el mismo mensaje |
+| Cada `sources[].recipeUid` de un producto `recipes` es una receta asignada a alguna comida del plan (un producto `manual` no tiene orígenes que comprobar) | `422 REFERENCE_NOT_FOUND`, un elemento por origen que falla (`items.N.sources.M.recipeUid`), máximo 50 elementos, todos con el mismo mensaje |
 | Un `uid` de producto que ya existe pertenece a esta misma lista | `422 VALIDATION_ERROR` en `items.N.uid`. La respuesta es idéntica si el producto es de otro usuario o de otra lista del mismo usuario |
 
 - La receta de un origen **no se carga**: se compara contra los `recipeUid` que el plan guarda en sus comidas. Una receta que su dueño ocultó o eliminó después de planearla sigue siendo un origen válido, porque el plan conserva su identificador y su nombre. `recipeName`, `ingredientName`, `unitName` y `storeName` son copias que envía el cliente; `ingredientUid`, `unitUid` y `storeUid` no se comprueban contra el catálogo (la lista debe poder regenerarse aunque esas entradas ya no existan).
@@ -582,7 +591,7 @@ Reglas que necesitan la base, dentro de la transacción y en este orden. Ninguna
 | Producto | Resultado |
 |---|---|
 | `uid` nuevo | Se crea con `version: 1` y la marca enviada |
-| `uid` que la lista ya tiene y con algún campo distinto | Se reescribe: `version + 1`, entrada en el feed |
+| `uid` que la lista ya tiene y con algún campo distinto (incluidos `origin` y `excluded`: excluir o volver a incluir un producto es una versión nueva) | Se reescribe: `version + 1`, entrada en el feed |
 | `uid` que la lista ya tiene y sin ningún cambio | **No se toca**: misma versión, sin número de secuencia y sin entrada en el feed |
 | `uid` que la lista tuvo y perdió en una regeneración anterior | Revive con el contenido enviado (`deletedAt: null`, `version + 1`) |
 | Producto vivo de la lista que no viene en `items` | Borrado lógico: `version + 1`, entrada de borrado en el feed (`record: null`) |
@@ -607,6 +616,8 @@ Es la única escritura sincronizable sin `baseVersion`: gana la marca con el `ch
 | `checked` no es booleano o `checkedAt` no es una marca de tiempo | `422 VALIDATION_ERROR` (`checked`, `checkedAt`; `data` si falta el objeto) |
 
 Marcar un producto **no cambia la versión de la lista** ni la hace aparecer en el feed. Con dos marcas del mismo instante exacto se queda la que llegó primero.
+
+Funciona igual para un producto `manual`. Un producto **excluido también se puede marcar**: el servidor no lo impide y la marca no cambia `excluded` (el `PATCH` no toca `origin` ni `excluded`). El cliente no ofrece la casilla en un producto excluido; si una marca llega igual (p. ej. hecha en otro dispositivo antes de que se excluyera), se guarda y se muestra en cuanto el producto vuelva a incluirse. Rechazarla no aportaría nada y rompería la regla de que la marca más reciente gana sin depender del orden de llegada.
 
 **Eliminar el plan** (`DELETE /pantry-plans/:uid`) elimina lógicamente, en la misma transacción, su lista y cada producto vivo de ella. Cada uno toma su número de secuencia y viaja en el feed como borrado (`record: null`), además del propio plan. Los productos que una regeneración ya había eliminado no se vuelven a tocar.
 

@@ -160,6 +160,16 @@ Contrato compartido (límites en `packages/shared/src/domain/shopping-list.ts`, 
 - [x] **6.10** QA · Pruebas unitarias del motor; E2E sin conexión, de recuperación y de dos dispositivos; reporte de la Fase 6
 - [ ] **6.11** ORQ · Revisión, documentación y demostración (revisión y documentación hechas; falta la demostración)
 
+## Mejoras solicitadas · 13 dic 2026
+
+Pedidas por el usuario después de probar la app desplegada. Contrato de la lista (`origin`, `excluded` en cada producto) hecho por ORQ.
+
+- [x] **M.1** FE · Agregar o quitar un tipo de comida en un día concreto del plan (revisión del asistente y detalle del plan)
+- [x] **M.2** BE · Productos de la lista con `origin` (`recipes` | `manual`) y `excluded`; migración segura de filas existentes
+- [x] **M.3** FE · Pantalla de validación de despensa después de aceptar el plan: quitar lo que ya se tiene y agregar productos extra
+- [x] **M.4** FE · Excluidos y productos agregados en compras, progreso, PDF e impresión; regeneración que los conserva
+- [x] **M.5** QA · E2E de los flujos nuevos y su accesibilidad
+
 ## Fase 7 · Android
 
 - [ ] **7.1** Usuario · Instalar JDK, Android Studio y SDK; definir identificador de la app (Q-12) y Firebase (Q-09)
@@ -211,7 +221,7 @@ Detalle en [docs/qa/2026-12-07-fase-1.md](docs/qa/2026-12-07-fase-1.md) [docs/qa
 - [x] **BUG-011** (baja) · Diferencias entre los adaptadores de memoria y Dexie en casos límite de transacciones. Corregido en la Fase 2
 
 - [x] **BUG-017** (media) · Una tienda creada sin conexión con el nombre de otra ya existente dejaba la receta sin sincronizar. Corregido en la Fase 2
-- [x] **BUG-018** (media-baja) · Pantalla atascada en "Abriendo Despensa…". Reclasificado como inestabilidad de las pruebas por falta de CPU; no demostrado, reabrir si reaparece con la máquina en reposo (reapareció una vez el 12 dic con la máquina saturada; sigue en observación)
+- [x] **BUG-018** (media-baja) · Pantalla atascada en "Abriendo Despensa…". Reclasificado como inestabilidad de las pruebas por falta de CPU; no demostrado, reabrir si reaparece con la máquina en reposo (reapareció el 12 y el 13 dic con la máquina saturada; pasa al repetirla; sigue en observación)
 - [x] **BUG-019** (baja-media) · Un carácter NUL en `seed` de la búsqueda pública respondía 500. Corregido en la Fase 3
 - [x] **BUG-020** (media) · Al navegar a Home o Despensa el foco no quedaba en el título porque el `h1` se recreaba al cargar los planes. Corregido en la Fase 4
 - [x] **BUG-021** (baja) · Promesas sin capturar cuando la base local se cierra con una lectura pendiente. Corregido en la Fase 6

@@ -4,7 +4,10 @@ import {
   formatDayName,
   formatPlanDate,
   groupShoppingItemsByStore,
+  isShoppingItemExcluded,
   normalizeName,
+  shoppingItemOrigin,
+  shoppingItemsToBuy,
   type ShoppingItemText,
 } from '@despensa/shared';
 import type { LocalShoppingItem } from '@/data';
@@ -17,6 +20,8 @@ export interface ShoppingRow {
   checked: boolean;
   /** Names of the recipes it comes from, each once, in plan order. */
   recipeNames: string[];
+  /** Added by hand while reviewing the pantry: it has no recipes of origin. */
+  isManual: boolean;
   item: LocalShoppingItem;
 }
 
@@ -29,21 +34,66 @@ export interface ShoppingSection {
   rows: ShoppingRow[];
 }
 
-/** The products of a list as sections by store, "Sin asignar" last (USER_FLOWS §6). */
+function shoppingRow(item: LocalShoppingItem): ShoppingRow {
+  const isManual = shoppingItemOrigin(item) === 'manual';
+  return {
+    uid: item.uid,
+    text: describeShoppingItem(item),
+    checked: item.checked,
+    recipeNames: isManual ? [] : [...new Set(item.sources.map((source) => source.recipeName))],
+    isManual,
+    item,
+  };
+}
+
+/**
+ * The products to buy as sections by store, "Sin asignar" last (USER_FLOWS
+ * §6). What the user already has ("Ya lo tengo") is left out: it is not
+ * bought, counted, printed nor put in the PDF.
+ */
 export function shoppingSections(items: readonly LocalShoppingItem[]): ShoppingSection[] {
-  return groupShoppingItemsByStore(items).map((group) => ({
+  return groupShoppingItemsByStore(shoppingItemsToBuy(items)).map((group) => ({
     key: group.storeUid ?? 'unassigned',
     title: group.storeName ?? UNASSIGNED_STORE_LABEL,
     isUnassigned: group.storeUid === null,
-    rows: group.items.map((item) => ({
-      uid: item.uid,
-      text: describeShoppingItem(item),
-      checked: item.checked,
-      recipeNames: [...new Set(item.sources.map((source) => source.recipeName))],
-      item,
-    })),
+    rows: group.items.map(shoppingRow),
   }));
 }
+
+/** What the user already has at home, in list order. */
+export function excludedRows(items: readonly LocalShoppingItem[]): ShoppingRow[] {
+  return items
+    .filter((item) => isShoppingItemExcluded(item))
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map(shoppingRow);
+}
+
+/** Bought and total of the products to buy: «8 de 23 comprados». */
+export function shoppingProgress(items: readonly LocalShoppingItem[]): {
+  checked: number;
+  total: number;
+} {
+  const toBuy = shoppingItemsToBuy(items);
+  return { checked: toBuy.filter((item) => item.checked).length, total: toBuy.length };
+}
+
+/**
+ * «/despensa/revisar/?id=…»: "Revisa tu despensa" of a plan. `fromNewPlan`
+ * is set right after accepting a plan, so the screen can say so.
+ */
+export function pantryReviewHref(planUid: string, options: { fromNewPlan?: boolean } = {}): string {
+  const query = new URLSearchParams({ id: planUid });
+  if (options.fromNewPlan) query.set('nuevo', '1');
+  return `/despensa/revisar/?${query.toString()}`;
+}
+
+/** «/despensa/plan/?id=…&tab=compras»: the shopping list of a plan. */
+export function shoppingListHref(planUid: string): string {
+  return `/despensa/plan/?${new URLSearchParams({ id: planUid, tab: 'compras' }).toString()}`;
+}
+
+/** Label of a product added by hand, where the others say where they come from. */
+export const MANUAL_ITEM_LABEL = 'Agregado por ti';
 
 /** «8 de 23 comprados». */
 export function progressText(checked: number, total: number): string {

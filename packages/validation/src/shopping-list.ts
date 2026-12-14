@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { QUANTITY_TEXT_MAX_LENGTH, SHOPPING_LIST_LIMITS, reduceFraction } from '@despensa/shared';
+import {
+  QUANTITY_TEXT_MAX_LENGTH,
+  SHOPPING_ITEM_ORIGINS,
+  SHOPPING_LIST_LIMITS,
+  reduceFraction,
+} from '@despensa/shared';
 import { planDateSchema } from './plan';
 import { mealTypeKeySchema } from './recipe';
 import { syncedResourceSchema, uidSchema, writeEnvelopeSchema } from './sync';
@@ -53,10 +58,14 @@ export const shoppingListItemDataSchema = z
       .max(L.nameMax)
       .nullish()
       .transform((value) => value || null),
+    /** `manual`: added by hand while reviewing the pantry; it has no sources. */
+    origin: z.enum(SHOPPING_ITEM_ORIGINS).default('recipes'),
+    /** Already at home: kept in the list, but not to be bought (nor printed). */
+    excluded: z.boolean().default(false),
     sources: z
       .array(shoppingListSourceSchema, { error: 'El producto necesita su origen.' })
-      .min(1, 'El producto necesita su origen.')
-      .max(L.sourcesMax),
+      .max(L.sourcesMax)
+      .default([]),
     checked: z.boolean().default(false),
     /** When the mark last changed; decides between simultaneous marks. */
     checkedAt: timestampSchema.nullish().transform((value) => value ?? null),
@@ -65,6 +74,10 @@ export const shoppingListItemDataSchema = z
   .refine((item) => (item.storeUid === null) === (item.storeName === null), {
     path: ['storeName'],
     message: 'La tienda necesita identificador y nombre, o ninguno de los dos.',
+  })
+  .refine((item) => (item.origin === 'manual') === (item.sources.length === 0), {
+    path: ['sources'],
+    message: 'Un producto de las recetas necesita su origen; uno agregado a mano no lleva.',
   });
 
 /** `data` of PUT /shopping-lists/:uid: the whole list, replacing its products. */
@@ -126,6 +139,8 @@ export const shoppingListItemSchema = syncedResourceSchema.extend({
   unitName: z.string(),
   storeUid: uidSchema.nullable(),
   storeName: z.string().nullable(),
+  origin: z.enum(SHOPPING_ITEM_ORIGINS),
+  excluded: z.boolean(),
   sources: z.array(shoppingListSourceResponseSchema),
   checked: z.boolean(),
   checkedAt: z.string().nullable(),

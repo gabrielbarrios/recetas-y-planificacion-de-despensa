@@ -20,7 +20,7 @@ import {
   reduceFraction,
   type Fraction,
 } from './quantity';
-import { SHOPPING_LIST_LIMITS } from './shopping-list';
+import { SHOPPING_LIST_LIMITS, type ShoppingItemOrigin } from './shopping-list';
 import { isConvertible, unitGroupKey, type ConvertibleUnit } from './units';
 
 /** A unit as the device knows it: global or custom, with whatever fields it has. */
@@ -192,6 +192,24 @@ function baseAmount(
 ): Fraction {
   const unit = asConvertible(known.get(item.unitUid), item.unitUid);
   return unit.baseFactor ? multiplyFractions(item.quantity, unit.baseFactor) : item.quantity;
+}
+
+/**
+ * True when two products are the same amount of the same ingredient, in any
+ * store and in any unit of one family (50 g and 1/20 kg): a mark made for
+ * one still holds for the other.
+ */
+export function sameShoppingAmount(
+  a: { ingredientUid: string; quantity: Fraction; unitUid: string },
+  b: { ingredientUid: string; quantity: Fraction; unitUid: string },
+  units: readonly ShoppingUnit[],
+): boolean {
+  const known = unitsByUid(units);
+  return (
+    shoppingProductKey({ ...a, storeUid: null }, known) ===
+      shoppingProductKey({ ...b, storeUid: null }, known) &&
+    fractionsEqual(baseAmount(a, known), baseAmount(b, known))
+  );
 }
 
 interface Group {
@@ -403,9 +421,63 @@ export function buildShoppingList(input: BuildShoppingListInput): ShoppingListLi
 /** A product of a stored list: a line plus its identity and its mark. */
 export interface ShoppingListItemState extends Omit<ShoppingListLine, 'key'> {
   uid: string;
+  /**
+   * `recipes`: computed from the plan. `manual`: added by hand while
+   * reviewing the pantry; it has no sources and no regeneration touches it.
+   */
+  origin: ShoppingItemOrigin;
+  /** Already at home: kept in the list but not bought, counted or printed. */
+  excluded: boolean;
   checked: boolean;
   /** When the mark last changed; null if it never did. */
   checkedAt: string | null;
+}
+
+/** Stored products may predate `origin` and `excluded`: these read them with their defaults. */
+export function shoppingItemOrigin(item: {
+  origin?: ShoppingItemOrigin | null;
+}): ShoppingItemOrigin {
+  return item.origin === 'manual' ? 'manual' : 'recipes';
+}
+
+export function isShoppingItemExcluded(item: { excluded?: boolean | null }): boolean {
+  return item.excluded === true;
+}
+
+const isManual = (item: { origin?: ShoppingItemOrigin | null }): boolean =>
+  shoppingItemOrigin(item) === 'manual';
+
+/**
+ * Puts the products of a list in list order and numbers them again: stores
+ * alphabetically with "Sin asignar" last, then the ingredient, and a product
+ * added by hand after the one of the recipes with the same name. Products of
+ * one store stay together, which is what grouping by store relies on.
+ */
+export function orderShoppingItems<
+  T extends {
+    uid: string;
+    ingredientName: string;
+    unitName: string;
+    storeUid: string | null;
+    storeName: string | null;
+    sortOrder: number;
+    origin?: ShoppingItemOrigin | null;
+  },
+>(items: readonly T[]): T[] {
+  return items
+    .slice()
+    .sort(
+      (a, b) =>
+        Number(a.storeUid === null) - Number(b.storeUid === null) ||
+        COLLATOR.compare(a.storeName ?? '', b.storeName ?? '') ||
+        (a.storeUid ?? '').localeCompare(b.storeUid ?? '') ||
+        COLLATOR.compare(a.ingredientName, b.ingredientName) ||
+        Number(isManual(a)) - Number(isManual(b)) ||
+        a.sortOrder - b.sortOrder ||
+        COLLATOR.compare(a.unitName, b.unitName) ||
+        a.uid.localeCompare(b.uid),
+    )
+    .map((item, index) => (item.sortOrder === index ? item : { ...item, sortOrder: index }));
 }
 
 export interface ReconcileShoppingListInput {
@@ -418,7 +490,8 @@ export interface ReconcileShoppingListInput {
 }
 
 /**
- * Generates a list again without losing what was already bought.
+ * Generates a list again without losing what was already bought, nor what
+ * the user decided while reviewing the pantry.
  *
  * A product is "the same" when its ingredient, store and family of units are
  * the same. If its amount did not change either, it keeps its `uid` and its
@@ -428,24 +501,51 @@ export interface ReconcileShoppingListInput {
  * (here, or on another device that has not synced yet) must not land on the
  * new one. Marks still on their way for the old `uid` find nothing and are
  * dropped. Products that are no longer needed disappear.
+ *
+ * "Ya lo tengo" (`excluded`) belongs to the product, not to its amount: it
+ * stays even when the amount changes (having oil at home does not depend on
+ * how much the recipes ask for). Products added by hand (`origin: manual`)
+ * come back exactly as they were, also when one names the same ingredient as
+ * a product of the recipes: they are separate rows and never merge.
  */
 export function reconcileShoppingList(input: ReconcileShoppingListInput): ShoppingListItemState[] {
   const known = unitsByUid(input.units);
   const previous = new Map<string, ShoppingListItemState>();
+  const manual: ShoppingListItemState[] = [];
   for (const item of input.previous) {
+    if (isManual(item)) {
+      manual.push({ ...item, origin: 'manual', excluded: isShoppingItemExcluded(item) });
+      continue;
+    }
     const key = shoppingProductKey(item, known);
     if (!previous.has(key)) previous.set(key, item);
   }
 
-  return input.lines.map((line): ShoppingListItemState => {
+  const fromRecipes = input.lines.map((line): ShoppingListItemState => {
     const { key, ...content } = line;
     const before = previous.get(key);
+    const excluded = before !== undefined && isShoppingItemExcluded(before);
     const same =
       before !== undefined && fractionsEqual(baseAmount(before, known), baseAmount(line, known));
     return same
-      ? { ...content, uid: before.uid, checked: before.checked, checkedAt: before.checkedAt }
-      : { ...content, uid: input.newId(), checked: false, checkedAt: null };
+      ? {
+          ...content,
+          uid: before.uid,
+          origin: 'recipes',
+          excluded,
+          checked: before.checked,
+          checkedAt: before.checkedAt,
+        }
+      : {
+          ...content,
+          uid: input.newId(),
+          origin: 'recipes',
+          excluded,
+          checked: false,
+          checkedAt: null,
+        };
   });
+  return manual.length === 0 ? fromRecipes : orderShoppingItems([...fromRecipes, ...manual]);
 }
 
 function sameSources(a: readonly ShoppingSource[], b: readonly ShoppingSource[]): boolean {
@@ -467,26 +567,37 @@ function sameSources(a: readonly ShoppingSource[], b: readonly ShoppingSource[])
 
 /**
  * True when a stored list says exactly what the plan would generate now,
- * marks aside. False means "Actualizar lista" has something to do.
+ * marks aside. False means "Actualizar lista" has something to do. Products
+ * added by hand and "Ya lo tengo" are the user's, not the recipes': they
+ * never make a list out of date.
  */
 export function shoppingListIsCurrent(
-  stored: readonly Omit<ShoppingListItemState, 'uid' | 'checked' | 'checkedAt'>[],
+  stored: readonly (Omit<
+    ShoppingListItemState,
+    'uid' | 'checked' | 'checkedAt' | 'origin' | 'excluded'
+  > & {
+    origin?: ShoppingItemOrigin | null;
+  })[],
   lines: readonly ShoppingListLine[],
   units: readonly ShoppingUnit[],
 ): boolean {
-  if (stored.length !== lines.length) return false;
+  const fromRecipes = stored
+    .filter((item) => !isManual(item))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  if (fromRecipes.length !== lines.length) return false;
   const known = unitsByUid(units);
-  const byKey = new Map(stored.map((item) => [shoppingProductKey(item, known), item]));
-  return lines.every((line) => {
-    const item = byKey.get(line.key);
+  // Same products, in the same order (manual products in between shift the
+  // numbers, not the order).
+  return lines.every((line, index) => {
+    const item = fromRecipes[index];
     return (
       item !== undefined &&
+      shoppingProductKey(item, known) === line.key &&
       fractionsEqual(item.quantity, line.quantity) &&
       item.unitUid === line.unitUid &&
       item.unitName === line.unitName &&
       item.ingredientName === line.ingredientName &&
       item.storeName === line.storeName &&
-      item.sortOrder === line.sortOrder &&
       sameSources(item.sources, line.sources)
     );
   });
@@ -513,16 +624,57 @@ export function mergeShoppingMarks<T extends ShoppingListItemState>(
   const byUid = new Map(other.map((item) => [item.uid, item]));
   const byKey = new Map<string, ShoppingListItemState>();
   for (const item of other) {
+    if (isManual(item)) continue;
     const key = shoppingProductKey(item, known);
     if (!byKey.has(key)) byKey.set(key, item);
   }
   return base.map((item) => {
-    const twin = byUid.get(item.uid) ?? byKey.get(shoppingProductKey(item, known));
+    // A product added by hand is only ever itself: it is matched by uid.
+    const twin =
+      byUid.get(item.uid) ??
+      (isManual(item) ? undefined : byKey.get(shoppingProductKey(item, known)));
     if (!twin || !fractionsEqual(baseAmount(twin, known), baseAmount(item, known))) return item;
     return markTime(twin.checkedAt) > markTime(item.checkedAt)
       ? { ...item, checked: twin.checked, checkedAt: twin.checkedAt }
       : item;
   });
+}
+
+/**
+ * Two copies of one list (the server's `base` and this device's `local`)
+ * made into one set of the user's choices, before generating it again:
+ * "Ya lo tengo" as this device says for every product it has (it is what the
+ * user sees here), and the products added by hand on either side, this
+ * device's version first. Marks are not touched: see `mergeShoppingMarks`.
+ */
+export function combineShoppingChoices(
+  base: readonly ShoppingListItemState[],
+  local: readonly ShoppingListItemState[],
+  units: readonly ShoppingUnit[],
+): ShoppingListItemState[] {
+  if (base === local) return local.slice();
+  const known = unitsByUid(units);
+  const excludedHere = new Map<string, boolean>();
+  for (const item of local) {
+    if (isManual(item)) continue;
+    const key = shoppingProductKey(item, known);
+    if (!excludedHere.has(key)) excludedHere.set(key, isShoppingItemExcluded(item));
+  }
+  const localManual = local.filter(isManual);
+  const mine = new Set(localManual.map((item) => item.uid));
+  const fromBase = base.flatMap((item): ShoppingListItemState[] => {
+    if (isManual(item)) return mine.has(item.uid) ? [] : [item];
+    const here = excludedHere.get(shoppingProductKey(item, known));
+    return [here === undefined ? item : { ...item, excluded: here }];
+  });
+  return [...fromBase, ...localManual];
+}
+
+/** The products to buy: everything but what the user already has at home. */
+export function shoppingItemsToBuy<T extends { excluded?: boolean | null }>(
+  items: readonly T[],
+): T[] {
+  return items.filter((item) => !isShoppingItemExcluded(item));
 }
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,12 @@
-import type { LocalStore, PlanSlot, TableName, Unsubscribe } from '@despensa/shared';
+import {
+  MEAL_TYPE_KEYS,
+  canRemovePlanSlot,
+  planMealTypesOf,
+  type LocalStore,
+  type PlanSlot,
+  type TableName,
+  type Unsubscribe,
+} from '@despensa/shared';
 import type { PlanData, PlanInput, PlanMeal } from '@despensa/types';
 import { planDataSchema } from '@despensa/validation';
 import type { LocalPlan, LocalRecipe, LocalSavedLink, SavedRecipeCopy } from '../local/records';
@@ -22,6 +30,15 @@ export class PlanNotFoundError extends Error {
  * `422 REFERENCE_NOT_FOUND` (API_SPECIFICATION §7); saying so here lets the
  * user fix the slots before anything is queued.
  */
+/** The last slot of a plan cannot be removed: a plan keeps at least one meal. */
+export class LastPlanMealError extends Error {
+  override readonly name = 'LastPlanMealError';
+
+  constructor() {
+    super('A plan keeps at least one meal.');
+  }
+}
+
 export class PlanRecipesUnavailableError extends Error {
   override readonly name = 'PlanRecipesUnavailableError';
 
@@ -29,6 +46,9 @@ export class PlanRecipesUnavailableError extends Error {
     super(`The plan uses ${slots.length} recipe(s) that are not available any more.`);
   }
 }
+
+/** A meal of a plan as it is written: a slot and the recipe in it. */
+type SlotMeal = PlanSlot & { recipeUid: string | null };
 
 const slotKey = (slot: { date: string; mealType: string }): string =>
   `${slot.date}|${slot.mealType}`;
@@ -130,22 +150,79 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
 
   /**
    * Puts another recipe (or none) in one slot of an accepted plan, generates
-   * its shopping list again (marks of unchanged products stay) and queues both. The other slots are sent as they are: the server accepts
-   * an unchanged slot even if its recipe disappeared.
+   * its shopping list again (marks of unchanged products stay) and queues
+   * both. The other slots are sent as they are: the server accepts an
+   * unchanged slot even if its recipe disappeared. A slot the plan does not
+   * have is added (see `addMeal`).
    */
   async setMeal(uid: string, slot: PlanSlot, recipeUid: string | null): Promise<LocalPlan> {
+    const key = slotKey(slot);
+    return this.rewriteMeals(uid, (meals) => [
+      ...meals.filter((meal) => slotKey(meal) !== key),
+      { date: slot.date, mealType: slot.mealType, recipeUid },
+    ]);
+  }
+
+  /**
+   * "Agregar comida": a slot the plan did not have (a dessert on Tuesday).
+   * A meal type new to the plan joins its meal types. Same as `setMeal`
+   * otherwise: the list is generated again and both are queued.
+   */
+  addMeal(uid: string, slot: PlanSlot, recipeUid: string | null): Promise<LocalPlan> {
+    return this.setMeal(uid, slot, recipeUid);
+  }
+
+  /**
+   * "Quitar": takes a slot out of the plan (no dessert on Friday). A meal
+   * type no day has any more leaves the plan's meal types. The last slot of
+   * a plan cannot be removed (throws LastPlanMealError). Returns the plan
+   * and the slot as it was, to undo with `addMeal`.
+   */
+  async removeMeal(
+    uid: string,
+    slot: PlanSlot,
+  ): Promise<{ plan: LocalPlan; removed: PlanMeal | null }> {
+    let removed: PlanMeal | null = null;
+    const plan = await this.rewriteMeals(uid, (meals, existing) => {
+      if (!canRemovePlanSlot(meals, slot)) {
+        if (meals.length <= 1) throw new LastPlanMealError();
+        return meals;
+      }
+      const key = slotKey(slot);
+      removed = existing.meals.find((meal) => slotKey(meal) === key) ?? null;
+      return meals.filter((meal) => slotKey(meal) !== key);
+    });
+    return { plan, removed };
+  }
+
+  /**
+   * Writes the meals of an accepted plan (its slots), with the meal types
+   * they use, generates its shopping list again and queues both, all in one
+   * local transaction.
+   */
+  private async rewriteMeals(
+    uid: string,
+    change: (meals: SlotMeal[], existing: LocalPlan) => SlotMeal[],
+  ): Promise<LocalPlan> {
     const plan = await this.store.transaction(this.tables, async (tx) => {
       const existing = await tx.get<LocalPlan>('plans', uid);
       if (!existing || existing.deletedAt !== null) throw new PlanNotFoundError(uid);
       const payload = planPayload(existing);
-      const key = slotKey(slot);
-      const meals = payload.meals.filter((meal) => slotKey(meal) !== key);
-      meals.push({
-        date: slot.date,
-        mealType: slot.mealType as PlanInput['meals'][number]['mealType'],
-        recipeUid,
+      const meals = change(
+        payload.meals.map((meal) => ({
+          date: meal.date,
+          mealType: meal.mealType,
+          recipeUid: meal.recipeUid ?? null,
+        })),
+        existing,
+      );
+      // The slots of a plan are its meals: its meal types are the ones they use.
+      const mealTypes = planMealTypesOf(meals, MEAL_TYPE_KEYS);
+      const data = planDataSchema.parse({
+        ...payload,
+        mealTypes: mealTypes.length > 0 ? mealTypes : payload.mealTypes,
+        meals: sortMeals(meals, MEAL_TYPE_KEYS),
       });
-      const data = planDataSchema.parse({ ...payload, meals: sortMeals(meals, payload.mealTypes) });
       await this.assertAvailable(tx, data, existing);
       const updated = await this.updateWithin(tx, uid, data);
       await this.shoppingLists.generateWithin(tx, updated);
