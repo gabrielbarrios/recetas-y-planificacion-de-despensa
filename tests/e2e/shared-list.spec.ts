@@ -89,6 +89,20 @@ test.describe('shared shopping list', () => {
       await expect(second.getByText(`marcado por ${member.username}`)).toBeVisible();
       await expect(second.getByText('2 de 3 comprados').first()).toBeVisible();
 
+      // "Ocultar comprados" leaves only what is still to buy.
+      await second
+        .getByRole('checkbox', { name: 'Ocultar comprados' })
+        .locator('xpath=ancestor::label[1]')
+        .click();
+      await expect(product(second, '740 ml de leche')).toHaveCount(0);
+      await expect(product(second, '500 g de pollo')).toHaveCount(0);
+      await expect(product(second, '2 piezas de jitomate')).toBeVisible();
+      await second
+        .getByRole('checkbox', { name: 'Ocultar comprados' })
+        .locator('xpath=ancestor::label[1]')
+        .click();
+      await expect(product(second, '740 ml de leche')).toBeVisible();
+
       // The server lists it as shared with the member.
       expect((await sharedWithMe(member)).map((list) => list.token)).toEqual([token]);
       expect(await sharedWithMe(owner)).toEqual([]);

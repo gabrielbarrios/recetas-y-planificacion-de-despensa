@@ -181,6 +181,30 @@ describe('the shared list page (/compartida/?t=)', { timeout: 20_000 }, () => {
     ).toBeInTheDocument();
   });
 
+  it('"Ocultar comprados" hides checked products and moves focus to the next one', async () => {
+    const token = ws.server.shareForeignList({ items: [milk, bread, soap] });
+    open(token);
+    const hide = await screen.findByRole('checkbox', { name: 'Ocultar comprados' });
+    expect(hide).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: nameOf(bread) })).toBeInTheDocument();
+
+    await user.click(hide);
+    expect(screen.queryByRole('checkbox', { name: nameOf(bread) })).toBeNull();
+    // The progress still counts every product.
+    expect(
+      screen.getByText('1 de 3 comprados', { selector: '[data-shared-progress]' }),
+    ).toBeInTheDocument();
+
+    // Checking a product hides it and focus lands on the next pending one.
+    await user.click(screen.getByRole('checkbox', { name: nameOf(milk) }));
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: nameOf(milk) })).toBeNull());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: nameOf(soap) })).toHaveFocus());
+
+    await user.click(hide);
+    expect(screen.getByRole('checkbox', { name: nameOf(milk) })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: nameOf(bread) })).toBeChecked();
+  });
+
   it('a mark that cannot be sent is undone, announced and the list flagged as not up to date', async () => {
     const token = ws.server.shareForeignList({ items: [milk] });
     open(token);

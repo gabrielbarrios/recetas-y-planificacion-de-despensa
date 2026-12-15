@@ -176,7 +176,7 @@ Pantalla:
 ### Compartir la lista (14 dic 2026)
 
 - **Compartir lista** (en Compras, requiere conexión) abre "Compartir lista de compras": "Crear enlace", el enlace en un campo de solo lectura, "Compartir por WhatsApp" (`https://wa.me/?text=` con el nombre del plan, las fechas y el enlace), "Copiar enlace" y, si el sistema lo ofrece, "Compartir…". El diálogo avisa que quien lo reciba necesita una cuenta de Despensa y muestra "Compartida con: @ana y @luis".
-- **`/compartida/?t=`** pide sesión: sin ella lleva a iniciar sesión o crear cuenta y regresa a la lista. Quien la abre queda como miembro. La página muestra solo la lista: nombre del plan, fechas, "Lista de {dueño}", el progreso y los productos por tienda con sus casillas y etiquetas. Sin PDF, imprimir, revisar despensa ni pestaña Plan. Se actualiza sola cada 30 segundos y al volver a la pestaña.
+- **`/compartida/?t=`** pide sesión: sin ella lleva a iniciar sesión o crear cuenta y regresa a la lista. Quien la abre queda como miembro. La página muestra solo la lista: nombre del plan, fechas, "Lista de {dueño}", el progreso, "Ocultar comprados" (como en Compras; el foco pasa al siguiente producto) y los productos por tienda con sus casillas y etiquetas. Sin PDF, imprimir, revisar despensa ni pestaña Plan. Se actualiza sola cada 30 segundos y al volver a la pestaña.
 - Los miembros solo marcan y desmarcan; no cambian cantidades ni productos. Despensa muestra **Compartidas contigo** con las listas compartidas con el usuario (requiere conexión).
 - **Dejar de compartir** (con confirmación) anula el enlace y saca a todos los miembros: el enlace muestra "Este enlace ya no está disponible". Compartir de nuevo crea un enlace nuevo.
 

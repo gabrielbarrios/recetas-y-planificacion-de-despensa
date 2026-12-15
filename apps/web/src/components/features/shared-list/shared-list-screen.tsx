@@ -3,7 +3,7 @@
 import type { SharedListItem } from '@despensa/types';
 import { CircleHelp, CloudOff, Link2Off, Store } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { useId, useMemo, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import {
   Alert,
   Button,
@@ -71,13 +71,16 @@ function Row({
 
 function Section({
   section,
+  hideChecked,
   onToggle,
 }: {
   section: SharedSection;
+  hideChecked: boolean;
   onToggle: (item: SharedListItem, checked: boolean) => void;
 }) {
   const headingId = useId();
   const bought = section.items.filter((item) => item.checked).length;
+  const visible = hideChecked ? section.items.filter((item) => !item.checked) : section.items;
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -93,17 +96,19 @@ function Section({
           {bought} de {section.items.length}
         </p>
       </div>
-      <ul
-        aria-labelledby={headingId}
-        className={cx(
-          'rounded-lg bg-surface',
-          section.isUnassigned ? 'border border-dashed border-control' : 'border border-line',
-        )}
-      >
-        {section.items.map((item) => (
-          <Row key={item.uid} item={item} onToggle={onToggle} />
-        ))}
-      </ul>
+      {visible.length > 0 ? (
+        <ul
+          aria-labelledby={headingId}
+          className={cx(
+            'rounded-lg bg-surface',
+            section.isUnassigned ? 'border border-dashed border-control' : 'border border-line',
+          )}
+        >
+          {visible.map((item) => (
+            <Row key={item.uid} item={item} onToggle={onToggle} />
+          ))}
+        </ul>
+      ) : null}
     </section>
   );
 }
@@ -134,6 +139,7 @@ function OwnerNote({ token }: { token: string }) {
 function SharedList({ token }: { token: string }) {
   const { state, toggle, retry } = useSharedList(token);
   const { announce, region } = useAnnouncer();
+  const [hideChecked, setHideChecked] = useState(false);
   const items = state.list?.items;
   const sections = useMemo(() => sharedSections(items ?? []), [items]);
 
@@ -212,6 +218,23 @@ function SharedList({ token }: { token: string }) {
   const onToggle = (item: SharedListItem, checked: boolean) => {
     const next = bought + (checked ? 1 : -1);
     const name = describeSharedItem(item).full;
+    // With "Ocultar comprados" the row goes away: focus moves to the next one.
+    let focusNext: string | null = null;
+    if (checked && hideChecked) {
+      const pending = sections
+        .flatMap((section) => section.items)
+        .filter((other) => !other.checked);
+      const at = pending.findIndex((other) => other.uid === item.uid);
+      focusNext = (pending[at + 1] ?? pending[at - 1])?.uid ?? null;
+    }
+    const moveFocus = () => {
+      const target = focusNext
+        ? document.querySelector<HTMLElement>(`[data-shared-item="${focusNext}"] input`)
+        : document.getElementById('shared-hide-checked')?.querySelector<HTMLElement>('input');
+      target?.focus();
+    };
+    // The mark shows at once (optimistic): move focus before the row is gone for long.
+    if (checked && hideChecked) requestAnimationFrame(moveFocus);
     void toggle(item.uid, checked).then((outcome) => {
       if (outcome.kind === 'saved') {
         announce(
@@ -264,9 +287,17 @@ function SharedList({ token }: { token: string }) {
                 />
               </div>
             </div>
+            <Checkbox id="shared-hide-checked" isSelected={hideChecked} onChange={setHideChecked}>
+              Ocultar comprados
+            </Checkbox>
             <div className="flex flex-col gap-6">
               {sections.map((section) => (
-                <Section key={section.key} section={section} onToggle={onToggle} />
+                <Section
+                  key={section.key}
+                  section={section}
+                  hideChecked={hideChecked}
+                  onToggle={onToggle}
+                />
               ))}
             </div>
           </>
