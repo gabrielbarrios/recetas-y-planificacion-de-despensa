@@ -27,6 +27,12 @@ export default {
       config: { middlewares: [writeRateLimit] },
     },
     {
+      method: 'POST',
+      path: '/recipes/:uid/copies',
+      handler: 'recipe.copy',
+      config: { middlewares: [writeRateLimit] },
+    },
+    {
       method: 'PUT',
       path: '/recipes/:uid/image',
       handler: 'recipe.putImage',

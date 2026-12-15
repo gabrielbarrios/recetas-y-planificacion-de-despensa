@@ -2,6 +2,7 @@
 
 import { VISIBILITY_LABELS } from '@despensa/shared';
 import { CloudUpload, Globe, Lock, Pencil, Trash2 } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { Alert, Badge, Button, ButtonLink, ConfirmDialog, showToast } from '@/components/ui';
@@ -10,11 +11,13 @@ import {
   useRecipeImageSources,
   useStores,
   useSyncProblems,
+  useSyncStatus,
   useWorkspace,
   type LocalRecipe,
 } from '@/data';
 import { PageHeader } from '../shell/page-header';
 import { PublicRecipeDetail } from './public-recipe-detail';
+import { copiedFromText } from './recipe-card';
 import { RecipeContent } from './recipe-content';
 import { RecipeLoading, RecipeNotFound } from './recipe-states';
 
@@ -29,6 +32,7 @@ const FULL = { size: 'full' } as const;
 
 function RecipeDetail({ recipe, onLeaving }: RecipeDetailProps) {
   const { recipes } = useWorkspace();
+  const { online } = useSyncStatus();
   const router = useRouter();
   const stores = useStores();
   const problems = useSyncProblems();
@@ -62,6 +66,20 @@ function RecipeDetail({ recipe, onLeaving }: RecipeDetailProps) {
         {recipe.isOwner ? null : (
           <span className="text-sm text-fg-muted">De {recipe.owner.username}</span>
         )}
+        {recipe.copiedFrom ? (
+          <span className="text-sm break-words text-fg-muted">
+            {copiedFromText(recipe.copiedFrom.authorName)}
+          </span>
+        ) : null}
+        {recipe.copiedFrom && online ? (
+          // The original may have been deleted or made private since: its page says so.
+          <Link
+            href={`/recetas/ver/?id=${recipe.copiedFrom.recipeUid}`}
+            className="inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-link underline underline-offset-[3px] hover:decoration-2 sm:min-h-6"
+          >
+            Ver receta original
+          </Link>
+        ) : null}
       </div>
 
       <div className="mt-6 flex max-w-180 flex-col gap-6">
@@ -156,8 +174,8 @@ function RecipeDetail({ recipe, onLeaving }: RecipeDetailProps) {
 
 /**
  * /recetas/ver/?id=<uid> (USER_FLOWS §4 and §7, TASKS 2.18 and 3.7). One of
- * the user's recipes is read from the device; anything else is a recipe of
- * somebody else: asked to the API, or read from its saved copy.
+ * the user's recipes (copies of other people's included) is read from the
+ * device; anything else is a recipe of somebody else, asked to the API.
  * `from=buscar` only decides where "back" leads.
  */
 export function RecipeDetailScreen() {

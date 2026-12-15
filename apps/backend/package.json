@@ -8,6 +8,7 @@
     "console": "strapi console",
     "dev": "strapi develop",
     "develop": "strapi develop",
+    "migrate:saved-recipes": "node scripts/migrate-saved-recipes.mjs",
     "purge": "node scripts/purge-deleted.mjs",
     "start": "strapi start",
     "strapi": "strapi",

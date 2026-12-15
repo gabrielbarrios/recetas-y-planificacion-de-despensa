@@ -114,17 +114,6 @@ export function createHttpSyncTransport(client: ApiClient): SyncTransport {
         }
         return { kind: 'applied', record: response.data };
       } catch (error) {
-        // Taking a recipe out of the saved ones when the server no longer has
-        // the link (it removes them itself when the recipe stops being public,
-        // decision Q-05): that is the state the user asked for.
-        if (
-          op.type === 'delete' &&
-          op.entity === 'saved-recipe' &&
-          isApiError(error) &&
-          error.status === 404
-        ) {
-          return { kind: 'applied', record: null };
-        }
         // The product is gone: its list was generated again (here or on
         // another device) or deleted with its plan. Nothing to tell the user.
         if (isShoppingCheck(op) && isApiError(error) && error.status === 404) {

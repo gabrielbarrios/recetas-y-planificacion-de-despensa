@@ -38,3 +38,19 @@ export function useShoppingProgress(): ReadonlyMap<string, ShoppingProgress> | u
     [shoppingLists],
   );
 }
+
+/**
+ * The plan whose list this device shares with `token`, when the user is its
+ * owner: where "Ir a Compras" leads from the shared page. null when no list
+ * here has that link, `undefined` while loading.
+ */
+export function usePlanUidForShareToken(token: string): string | null | undefined {
+  const { shoppingLists } = useWorkspace();
+  return useLiveValue<string | null>(
+    (onChange) =>
+      shoppingLists.observe({}, (lists) => {
+        onChange(lists.find((list) => list.share?.token === token)?.planUid ?? null);
+      }),
+    [shoppingLists, token],
+  );
+}

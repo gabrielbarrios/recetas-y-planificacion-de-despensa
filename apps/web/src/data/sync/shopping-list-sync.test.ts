@@ -165,14 +165,13 @@ describe('shopping lists against the fake server', () => {
     });
 
     it('the list waits for its plan: while the plan is refused, the list is not sent', async () => {
-      const mole = ws.server.publishForeign({ name: 'Mole de olla', mealTypes: ['cena'] });
-      await ws.savedRecipes.save(mole);
+      const mole = await ws.recipes.save(draft({ name: 'Mole de olla', mealTypes: ['cena'] }));
       await ws.engine.runCycle();
       const plan = await ws.plans.accept(lunchAndDinner(null, mole.uid));
       const [item] = await listItems(ws, plan.uid);
       await ws.shoppingLists.setChecked(item?.uid ?? '', true);
-      // Its author makes it private before this device sends the plan.
-      ws.server.hideForeign(mole.uid);
+      // Deleted on another device before this one sends the plan.
+      ws.server.remoteDelete(mole.uid);
 
       const refused = await ws.engine.runCycle();
 

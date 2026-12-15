@@ -1,10 +1,12 @@
 import type { SessionUser } from '@despensa/types';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as DataModule from '@/data';
 import { ApiError, NetworkError, type SessionState, type SignInResult } from '@/data';
+import { SHARED_INTRO } from '../shell/session-gate';
 import { LoginForm } from './login-form';
+import { RegisterForm } from './register-form';
 
 const mocks = vi.hoisted(() => ({
   signIn: vi.fn<(input: { identifier: string; password: string }) => Promise<SignInResult>>(),
@@ -339,6 +341,48 @@ describe('LoginForm', () => {
 
       await waitFor(() => expect(mocks.confirmAccountSwitch).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    });
+  });
+
+  describe('arriving from a shared list', () => {
+    const next = '/compartida/?t=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde';
+    const query = `?next=${encodeURIComponent(next)}`;
+
+    afterEach(() => window.history.replaceState(null, '', '/'));
+
+    it('login says why an account is needed and the link to registro keeps the way back', async () => {
+      window.history.replaceState(null, '', `/login/${query}`);
+      render(<LoginForm />);
+
+      expect(await screen.findByText(SHARED_INTRO)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Crear cuenta' })).toHaveAttribute(
+        'href',
+        `/registro/${query}`,
+      );
+    });
+
+    it('registro does the same towards login', async () => {
+      window.history.replaceState(null, '', `/registro/${query}`);
+      render(<RegisterForm />);
+
+      expect(await screen.findByText(SHARED_INTRO)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute(
+        'href',
+        `/login/${query}`,
+      );
+    });
+
+    it('an unsafe return target is dropped from the links', async () => {
+      window.history.replaceState(null, '', '/login/?next=%2F%2Fevil.test');
+      render(<LoginForm />);
+
+      await waitFor(() =>
+        expect(screen.getByRole('link', { name: 'Crear cuenta' })).toHaveAttribute(
+          'href',
+          '/registro/',
+        ),
+      );
+      expect(screen.queryByText(SHARED_INTRO)).toBeNull();
     });
   });
 });

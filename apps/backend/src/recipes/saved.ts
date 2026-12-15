@@ -1,14 +1,34 @@
 import type { Recipe } from '@despensa/types';
-import { RECIPE_UID, SAVED_RECIPES_TABLE } from '../catalog/models';
+import { RECIPES_TABLE, RECIPE_UID, SAVED_RECIPES_TABLE } from '../catalog/models';
 import { OWNER_COLUMN } from '../sync/tables';
 import { RECIPE_POPULATE, serializeRecipe, type RecipeRow } from './serialize';
 
 /**
  * The one place responses ask "did this user save these recipes?"
- * (`isSaved` in docs/API_SPECIFICATION.md §5): one indexed query whatever the
- * number of recipes.
+ * (`isSaved` in docs/API_SPECIFICATION.md §5): true when the user holds a
+ * live copy of the recipe (./copy.ts), or a live saved link that the
+ * conversion to copies has not reached yet (./migrate-saved.ts). One indexed
+ * query whatever the number of recipes.
  */
 export async function findSavedRecipeIds(
+  userId: number,
+  recipeIds: readonly number[],
+): Promise<Set<number>> {
+  if (recipeIds.length === 0) return new Set();
+  const result: { rows: Record<string, unknown>[] } = await strapi.db.connection.raw(
+    `SELECT recipe_id AS id FROM ${SAVED_RECIPES_TABLE}
+      WHERE ${OWNER_COLUMN} = ? AND deleted_at IS NULL AND recipe_id = ANY(?)
+     UNION
+     SELECT s.id FROM ${RECIPES_TABLE} s
+       JOIN ${RECIPES_TABLE} c ON c.copied_from_uid = s.uid
+      WHERE c.${OWNER_COLUMN} = ? AND c.deleted_at IS NULL AND s.id = ANY(?)`,
+    [userId, [...recipeIds], userId, [...recipeIds]],
+  );
+  return new Set(result.rows.map((row) => Number(row.id)));
+}
+
+/** Recipes among `recipeIds` the user holds a live saved link to (links only, no copies). */
+export async function findLinkedRecipeIds(
   userId: number,
   recipeIds: readonly number[],
 ): Promise<Set<number>> {

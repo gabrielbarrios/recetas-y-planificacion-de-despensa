@@ -1,3 +1,4 @@
+import type { SharedListItem } from '@despensa/types';
 import {
   UNASSIGNED_STORE_LABEL,
   describeShoppingItem,
@@ -143,4 +144,29 @@ export function shoppingPdfFileName(planName: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
   return slug ? `lista-de-compras-${slug}.pdf` : 'lista-de-compras.pdf';
+}
+
+/** «740 ml de leche» for a product of a shared list, the same as in Compras. */
+export function describeSharedItem(item: SharedListItem): ShoppingItemText {
+  // Catalog units decide decimal or fraction by their uid; custom units read as fractions.
+  return describeShoppingItem(item);
+}
+
+export interface SharedSection {
+  key: string;
+  title: string;
+  isUnassigned: boolean;
+  items: SharedListItem[];
+}
+
+/** The products of a shared list by store, "Sin asignar" last, in list order. */
+export function sharedSections(items: readonly SharedListItem[]): SharedSection[] {
+  return groupShoppingItemsByStore(
+    items.map((item) => ({ ...item, storeUid: item.storeName })),
+  ).map((group) => ({
+    key: group.storeName ?? 'unassigned',
+    title: group.storeName ?? UNASSIGNED_STORE_LABEL,
+    isUnassigned: group.storeName === null,
+    items: group.items,
+  }));
 }

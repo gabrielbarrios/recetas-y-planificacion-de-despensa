@@ -8,14 +8,7 @@ import type {
   PlanType,
   UnitDimension,
 } from '@despensa/shared';
-import type {
-  Plan,
-  PlanFilters,
-  Recipe,
-  SavedRecipeData,
-  ShoppingList,
-  ShoppingListItem,
-} from '@despensa/types';
+import type { Plan, PlanFilters, Recipe, ShoppingList, ShoppingListItem } from '@despensa/types';
 
 /**
  * Shapes of the rows this app keeps in the local database, beyond the ones
@@ -70,37 +63,15 @@ export interface IngredientEntry {
   scope: 'global' | 'custom';
 }
 
-/** A recipe as stored on the device: the API resource plus its sync state. */
+/**
+ * A recipe as stored on the device: the API resource plus its sync state.
+ * Every recipe here is the user's own, including the copies saved from
+ * somebody else's public recipes (`copiedFrom` set).
+ */
 export type LocalRecipe = LocalRecord<Omit<Recipe, 'uid' | 'version' | 'updatedAt' | 'deletedAt'>>;
 
 /** Row of the `images` table on web: the picture is a Blob. */
 export type LocalImageRow = Omit<LocalImage, 'blob'> & { blob: Blob };
-
-/** Row of `savedRecipes`: the link between this account and a recipe of somebody else. */
-export type LocalSavedLink = LocalRecord<SavedRecipeData>;
-
-/**
- * Row of `savedRecipeCopies`: the full recipe of another user, keyed by the
- * recipe's own uid, as the API last sent it. Not a synced record.
- *
- * `unavailable`: its author deleted it or made it private (decision Q-05).
- * The link stays (API_SPECIFICATION §6) but the content leaves the device:
- * only what a card needs is kept, so the user can see what it was and take
- * it out of the saved ones. The mark goes away if the recipe is public again.
- */
-export type SavedRecipeCopy = Recipe & { unavailable?: boolean };
-
-/**
- * A saved recipe as the screens list it next to the user's own: the copy,
- * with the sync state of its link. `savedUid` is the uid of the link.
- */
-export type SavedLocalRecipe = LocalRecipe & { savedUid: string; unavailable: boolean };
-
-/** A saved recipe that stopped being available and the user has not been told about yet. */
-export interface UnavailableSavedNotice {
-  recipeUid: string;
-  name: string;
-}
 
 /**
  * An accepted plan as stored on the device: the API resource plus its sync

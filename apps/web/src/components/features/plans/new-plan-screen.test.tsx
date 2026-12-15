@@ -296,11 +296,9 @@ describe('NewPlanScreen', () => {
           difficulty: 'hard',
         }),
       );
+      // A copy of somebody else's recipe is one of the user's own.
       const mole = ws.server.publishForeign({ name: 'Mole de olla', mealTypes: ['comida'] });
-      await ws.savedRecipes.save(mole);
-      const gone = ws.server.publishForeign({ name: 'Receta retirada' });
-      await ws.savedRecipes.save(gone);
-      await ws.savedRecipes.markUnavailable(gone.uid);
+      await ws.recipeCopies.save(mole);
       show();
       await screen.findByRole('heading', { name: 'Configura tu plan' });
       await user.click(screen.getByRole('checkbox', { name: 'Fácil' }));
@@ -311,7 +309,7 @@ describe('NewPlanScreen', () => {
       await user.click(search);
       const dialog = await screen.findByRole('dialog', { name: 'Elegir receta' });
       expect(within(dialog).getByText(`Para ${dinnerToday}.`)).toBeInTheDocument();
-      // Own and saved recipes, also of other meal types; never the unavailable one.
+      // The user's recipes (copies included), also of other meal types.
       const options = within(within(dialog).getByRole('list', { name: 'Recetas disponibles' }));
       expect(options.getAllByRole('button').map((button) => button.textContent)).toEqual([
         'Sopa',

@@ -11,11 +11,19 @@ import {
   type SyncChange,
   type SyncedResource,
 } from '@despensa/shared';
-import type { Catalog, PlanMeal, PublicRecipeSummary, Recipe } from '@despensa/types';
+import type {
+  Catalog,
+  PlanMeal,
+  PublicRecipeSummary,
+  Recipe,
+  SharedListItem,
+  ShoppingListShare,
+} from '@despensa/types';
 import {
   planDataSchema,
   publicRecipesQuerySchema,
-  savedRecipesCheckSchema,
+  recipeCopySchema,
+  sharedListItemCheckSchema,
   shoppingListItemCheckSchema,
   shoppingListWriteSchema,
 } from '@despensa/validation';
@@ -41,15 +49,14 @@ type FakeEntity =
   | 'shopping-list'
   | 'shopping-list-item';
 
-const ENTITY_BY_PATH: Record<
-  string,
-  Exclude<FakeEntity, 'shopping-list' | 'shopping-list-item'>
-> = {
+/** Entities written with PUT/DELETE /<path>/:uid. `saved-recipe` only reaches the feed. */
+type WritableEntity = Exclude<FakeEntity, 'shopping-list' | 'shopping-list-item' | 'saved-recipe'>;
+
+const ENTITY_BY_PATH: Record<string, WritableEntity> = {
   stores: 'store',
   ingredients: 'ingredient',
   units: 'unit',
   recipes: 'recipe',
-  'saved-recipes': 'saved-recipe',
   'pantry-plans': 'pantry-plan',
 };
 
@@ -114,8 +121,9 @@ export function errorResponse(
 /**
  * In-memory stand-in for the API, only for unit tests of the client-side sync
  * (TESTING_STRATEGY §4). It implements the documented contract for stores,
- * custom ingredients and units, recipes and their picture, saved recipes,
- * pantry plans, shopping lists and the public search: idempotent PUT/DELETE, the global
+ * custom ingredients and units, recipes and their picture, copies of other
+ * people's recipes, pantry plans, shopping lists and the public search:
+ * idempotent PUT/DELETE, the global
  * catalog, the change feed and token refresh. Recipes of other users are added with
  * `publishForeign`.
  */
@@ -147,18 +155,20 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
     return found?.visible ? found : undefined;
   };
 
-  const isSavedByTester = (recipeUid: string): boolean =>
+  /** The tester has a live copy of the recipe `recipeUid` of somebody else. */
+  const hasCopy = (recipeUid: string): boolean =>
     [...records.values()].some(
       (record) =>
-        record.entity === 'saved-recipe' &&
+        record.entity === 'recipe' &&
         !record.deletedAt &&
-        record.data.recipeUid === recipeUid,
+        (record.data.copiedFrom as { recipeUid?: string } | null | undefined)?.recipeUid ===
+          recipeUid,
     );
 
   const foreignRecipe = (entry: ForeignRecipe): Recipe => ({
     ...entry.recipe,
     isOwner: false,
-    isSaved: isSavedByTester(entry.recipe.uid),
+    isSaved: hasCopy(entry.recipe.uid),
   });
 
   const globalMatch = (entity: 'ingredient' | 'unit', name: string) => {
@@ -208,13 +218,14 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
       owner: { username: 'tester' },
       isOwner: true,
       isSaved: false,
+      copiedFrom: record.data.copiedFrom ?? null,
     };
   };
 
   /** Checks what a write carries; returns the content to store or the refusal. */
   const validate = (
     // Shopping lists and their products have routes of their own.
-    entity: Exclude<FakeEntity, 'shopping-list' | 'shopping-list-item'>,
+    entity: WritableEntity,
     uid: string,
     data: Record<string, unknown>,
   ):
@@ -248,8 +259,7 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
         if (meal.recipeUid === null) return { ...meal, recipeName: null };
         const before = stored.get(slot(meal));
         const own = live(meal.recipeUid, 'recipe');
-        const saved = isSavedByTester(meal.recipeUid) ? visibleForeign(meal.recipeUid) : undefined;
-        const name = own ? String(own.data.name) : saved?.recipe.name;
+        const name = own ? String(own.data.name) : undefined;
         if (name !== undefined) return { ...meal, recipeName: name };
         // A slot that did not change is accepted even if its recipe is gone.
         if (before?.recipeUid === meal.recipeUid) return { ...meal, recipeName: before.recipeName };
@@ -270,19 +280,6 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
         };
       }
       return { data: { ...parsed.data, meals } };
-    }
-    if (entity === 'saved-recipe') {
-      if (live(data.recipeUid, 'recipe')) {
-        return {
-          error: errorResponse(422, 'VALIDATION_ERROR', 'No puedes guardar una receta tuya.', [
-            { path: 'recipeUid', message: 'No puedes guardar una receta tuya.' },
-          ]),
-        };
-      }
-      if (!visibleForeign(data.recipeUid)) {
-        return { error: errorResponse(404, 'NOT_FOUND', 'No existe.') };
-      }
-      return { data: { recipeUid: data.recipeUid } };
     }
     if (entity !== 'recipe') {
       if (typeof data.name !== 'string' || data.name.trim() === '') {
@@ -490,21 +487,6 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
     });
   };
 
-  const handleCheck = (call: RecordedCall): Response => {
-    const parsed = savedRecipesCheckSchema.safeParse(call.body);
-    if (!parsed.success) {
-      return errorResponse(422, 'VALIDATION_ERROR', 'Revisa la consulta.');
-    }
-    const updated: Recipe[] = [];
-    const unavailable: string[] = [];
-    for (const item of parsed.data.items) {
-      const entry = visibleForeign(item.recipeUid);
-      if (!entry) unavailable.push(item.recipeUid);
-      else if (entry.recipe.version !== item.version) updated.push(foreignRecipe(entry));
-    }
-    return json(200, { data: { updated, unavailable } });
-  };
-
   const issues = (error: { issues: Array<{ path: PropertyKey[]; message: string }> }) =>
     error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message }));
 
@@ -529,6 +511,72 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
 
   const refusal = (code: string, path: string, message: string) =>
     errorResponse(422, code, message, [{ path, message }]);
+
+  /** Copies made, by Idempotency-Key: repeating the request answers the same copy. */
+  const copiesByKey = new Map<string, string>();
+
+  /**
+   * POST /recipes/:sourceUid/copies: a copy of somebody else's public recipe
+   * as a new private recipe of the tester, without stores, with a reference to
+   * its author and a picture of its own.
+   */
+  const handleCopy = (call: RecordedCall, sourceUid: string): Response => {
+    const opId = call.headers.get('Idempotency-Key');
+    if (!opId) return errorResponse(400, 'BAD_REQUEST', 'Falta Idempotency-Key.');
+    const done = copiesByKey.get(opId);
+    const already = done ? records.get(done) : undefined;
+    if (already) return json(201, { data: serialize(already) });
+    const parsed = recipeCopySchema.safeParse(call.body);
+    if (!parsed.success) {
+      return errorResponse(422, 'VALIDATION_ERROR', 'Revisa la copia.', issues(parsed.error));
+    }
+    if (live(sourceUid, 'recipe')) {
+      return refusal('VALIDATION_ERROR', 'sourceUid', 'Esa receta ya es tuya.');
+    }
+    const source = visibleForeign(sourceUid);
+    if (!source) return errorResponse(404, 'NOT_FOUND', 'No existe.');
+    const { uid } = parsed.data.data;
+    if (records.has(uid)) return refusal('VALIDATION_ERROR', 'uid', 'Ese uid ya existe.');
+    const { recipe } = source;
+    seq += 1;
+    imageCounter += 1;
+    const copy: StoredRecord = {
+      entity: 'recipe',
+      uid,
+      version: 1,
+      changeSeq: seq,
+      lastOpId: opId,
+      deletedAt: null,
+      data: {
+        name: recipe.name,
+        visibility: 'private',
+        servings: recipe.servings,
+        mealTypes: [...recipe.mealTypes],
+        durationMinutes: recipe.durationMinutes,
+        difficulty: recipe.difficulty,
+        cost: recipe.cost,
+        ingredients: recipe.ingredients.map((line) => ({
+          ingredientUid: line.ingredientUid,
+          quantity: line.quantity,
+          unitUid: line.unitUid,
+          storeUid: null,
+        })),
+        steps: recipe.steps.map((step) => ({ text: step.text })),
+        copiedFrom: { recipeUid: recipe.uid, authorName: recipe.owner.username },
+      },
+      image: recipe.image
+        ? {
+            url: `/uploads/recipe-${imageCounter}.webp`,
+            thumbnailUrl: `/uploads/thumbnail_recipe-${imageCounter}.webp`,
+            width: recipe.image.width ?? 1600,
+            height: recipe.image.height ?? 1200,
+          }
+        : null,
+    };
+    records.set(uid, copy);
+    copiesByKey.set(opId, uid);
+    return json(201, { data: serialize(copy) });
+  };
 
   /** PUT /shopping-lists/:uid (API_SPECIFICATION §7): creates the list or replaces its products. */
   const handleShoppingList = (call: RecordedCall, uid: string): Response => {
@@ -613,7 +661,12 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
     list.version += 1;
     list.changeSeq = seq;
     list.lastOpId = opId;
-    list.data = { planUid: data.planUid, generatedAt: data.generatedAt };
+    // The link is not part of what the client writes.
+    list.data = {
+      planUid: data.planUid,
+      generatedAt: data.generatedAt,
+      share: list.data.share ?? null,
+    };
     records.set(uid, list);
 
     const kept = new Set(data.items.map((item) => item.uid));
@@ -635,8 +688,21 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
           (before.data.checkedAt == null ||
             markTime(item.checkedAt) > markTime(before.data.checkedAt)));
       const mark = sentWins
-        ? { checked: item.checked, checkedAt: item.checkedAt }
-        : { checked: before.data.checked, checkedAt: before.data.checkedAt };
+        ? {
+            checked: item.checked,
+            checkedAt: item.checkedAt,
+            checkedBy:
+              before && before.data.checkedAt === item.checkedAt
+                ? (before.data.checkedBy ?? null)
+                : item.checkedAt === null
+                  ? null
+                  : 'tester',
+          }
+        : {
+            checked: before.data.checked,
+            checkedAt: before.data.checkedAt,
+            checkedBy: before.data.checkedBy ?? null,
+          };
       const next = { ...content, ...mark, listUid: uid };
       // A product that comes exactly as it is stored is not touched.
       if (before && !before.deletedAt && JSON.stringify(before.data) === JSON.stringify(next)) {
@@ -674,9 +740,160 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
       seq += 1;
       item.version += 1;
       item.changeSeq = seq;
-      item.data = { ...item.data, checked, checkedAt };
+      item.data = { ...item.data, checked, checkedAt, checkedBy: 'tester' };
     }
     return json(200, { data: serialize(item) });
+  };
+
+  // --- Shared lists ----------------------------------------------------------
+
+  let tokenSerial = 0;
+  const newShareToken = (): string => {
+    tokenSerial += 1;
+    return `share${String(tokenSerial).padStart(38, '0')}`;
+  };
+
+  /** A list another user shared: not in the tester's feed, reachable only by its token. */
+  interface ForeignShared {
+    planName: string;
+    startDate: string;
+    endDate: string;
+    ownerName: string;
+    generatedAt: string;
+    items: SharedListItem[];
+    members: Set<string>;
+    revoked: boolean;
+  }
+  const foreignShared = new Map<string, ForeignShared>();
+
+  const ownSharedList = (token: string): StoredRecord | undefined =>
+    [...records.values()].find(
+      (record) =>
+        record.entity === 'shopping-list' &&
+        !record.deletedAt &&
+        (record.data.share as { token?: string } | null | undefined)?.token === token,
+    );
+
+  const toSharedItem = (record: StoredRecord): SharedListItem => ({
+    uid: record.uid,
+    ingredientName: String(record.data.ingredientName),
+    quantity: record.data.quantity as SharedListItem['quantity'],
+    unitUid: String(record.data.unitUid),
+    unitName: String(record.data.unitName),
+    storeName: (record.data.storeName as string | null) ?? null,
+    origin: (record.data.origin as SharedListItem['origin']) ?? 'recipes',
+    checked: record.data.checked === true,
+    checkedAt: (record.data.checkedAt as string | null) ?? null,
+    checkedBy: (record.data.checkedBy as string | null) ?? null,
+    sortOrder: Number(record.data.sortOrder),
+  });
+
+  const bump = (record: StoredRecord) => {
+    seq += 1;
+    record.version += 1;
+    record.changeSeq = seq;
+  };
+
+  /** PUT and DELETE /shopping-lists/:uid/share. */
+  const handleShare = (call: RecordedCall, uid: string): Response => {
+    const list = live(uid, 'shopping-list');
+    if (!list) return errorResponse(404, 'NOT_FOUND', 'No existe.');
+    const current = list.data.share as ShoppingListShare | null | undefined;
+    if (call.method === 'PUT') {
+      if (current) return json(200, { data: current });
+      const share: ShoppingListShare = {
+        token: newShareToken(),
+        createdAt: '2026-12-14T12:00:00.000Z',
+        members: [],
+      };
+      list.data = { ...list.data, share };
+      bump(list);
+      return json(201, { data: share });
+    }
+    if (call.method === 'DELETE') {
+      if (current) {
+        list.data = { ...list.data, share: null };
+        bump(list);
+      }
+      return new Response(null, { status: 204 });
+    }
+    return errorResponse(404, 'NOT_FOUND', 'No existe.');
+  };
+
+  /** GET /shared-lists, GET /shared-lists/:token and PATCH /shared-lists/:token/items/:uid. */
+  const handleSharedLists = (call: RecordedCall): Response | null => {
+    if (call.method === 'GET' && call.path === '/shared-lists') {
+      const data = [...foreignShared.entries()]
+        .filter(([, entry]) => !entry.revoked && entry.members.has('tester'))
+        .map(([token, entry]) => ({
+          token,
+          planName: entry.planName,
+          startDate: entry.startDate,
+          endDate: entry.endDate,
+          ownerName: entry.ownerName,
+          total: entry.items.length,
+          checked: entry.items.filter((item) => item.checked).length,
+        }));
+      return json(200, { data });
+    }
+    const match = /^\/shared-lists\/([^/]+)(?:\/items\/([^/]+))?$/.exec(call.path);
+    if (!match?.[1]) return null;
+    const token = decodeURIComponent(match[1]);
+    const itemUid = match[2] ? decodeURIComponent(match[2]) : null;
+    const notFound = () => errorResponse(404, 'NOT_FOUND', 'Este enlace ya no está disponible.');
+    const own = ownSharedList(token);
+    const other = foreignShared.get(token);
+    const theirs = other && !other.revoked ? other : undefined;
+    if (!own && !theirs) return notFound();
+
+    if (call.method === 'GET' && itemUid === null) {
+      if (own) {
+        const plan = live(own.data.planUid, 'pantry-plan');
+        return json(200, {
+          data: {
+            planName: String(plan?.data.name ?? ''),
+            startDate: String(plan?.data.startDate ?? ''),
+            endDate: String(plan?.data.endDate ?? ''),
+            ownerName: 'tester',
+            isOwner: true,
+            generatedAt: String(own.data.generatedAt),
+            items: itemsOfList(own.uid)
+              .filter((item) => item.data.excluded !== true)
+              .map(toSharedItem),
+          },
+        });
+      }
+      const entry = theirs as ForeignShared;
+      entry.members.add('tester');
+      const { members: _members, revoked: _revoked, ...data } = entry;
+      return json(200, { data: { ...data, isOwner: false } });
+    }
+
+    if (call.method === 'PATCH' && itemUid !== null) {
+      const parsed = sharedListItemCheckSchema.safeParse(call.body);
+      if (!parsed.success) {
+        return errorResponse(422, 'VALIDATION_ERROR', 'Revisa la marca.', issues(parsed.error));
+      }
+      const { checked, checkedAt } = parsed.data.data;
+      if (own) {
+        const item = live(itemUid, 'shopping-list-item');
+        if (!item || item.data.listUid !== own.uid) return notFound();
+        if (item.data.checkedAt == null || markTime(checkedAt) > markTime(item.data.checkedAt)) {
+          item.data = { ...item.data, checked, checkedAt, checkedBy: 'tester' };
+          bump(item);
+        }
+        return json(200, { data: toSharedItem(item) });
+      }
+      const entry = theirs as ForeignShared;
+      const at = entry.items.findIndex((item) => item.uid === itemUid);
+      const item = entry.items[at];
+      if (!item) return notFound();
+      if (item.checkedAt === null || markTime(checkedAt) > markTime(item.checkedAt)) {
+        entry.items[at] = { ...item, checked, checkedAt, checkedBy: 'tester' };
+      }
+      return json(200, { data: entry.items[at] });
+    }
+    return notFound();
   };
 
   /** Deleting a plan deletes its list and the products of that list. */
@@ -740,7 +957,16 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
     }
 
     if (call.method === 'GET' && call.path === '/recipes/public') return handlePublicSearch(call);
-    if (call.method === 'POST' && call.path === '/saved-recipes/check') return handleCheck(call);
+    if (call.path.startsWith('/shared-lists')) {
+      const answer = handleSharedLists(call);
+      if (answer) return answer;
+    }
+    const shareMatch = /^\/shopping-lists\/([^/]+)\/share$/.exec(call.path);
+    if (shareMatch?.[1]) return handleShare(call, decodeURIComponent(shareMatch[1]));
+    const copyMatch = /^\/recipes\/([^/]+)\/copies$/.exec(call.path);
+    if (call.method === 'POST' && copyMatch?.[1]) {
+      return handleCopy(call, decodeURIComponent(copyMatch[1]));
+    }
 
     const imageMatch = /^\/recipes\/([^/]+)\/image$/.exec(call.path);
     if (imageMatch?.[1]) return handleImage(call, decodeURIComponent(imageMatch[1]));
@@ -750,9 +976,7 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
     const itemMatch = /^\/shopping-list-items\/([^/]+)$/.exec(call.path);
     if (itemMatch?.[1]) return handleShoppingItem(call, decodeURIComponent(itemMatch[1]));
 
-    const match = /^\/(stores|ingredients|units|recipes|saved-recipes|pantry-plans)\/([^/]+)$/.exec(
-      call.path,
-    );
+    const match = /^\/(stores|ingredients|units|recipes|pantry-plans)\/([^/]+)$/.exec(call.path);
     const entity = match?.[1] ? ENTITY_BY_PATH[match[1]] : undefined;
     if (!match?.[2] || !entity) return errorResponse(404, 'NOT_FOUND', 'No existe.');
     const uid = decodeURIComponent(match[2]);
@@ -778,21 +1002,6 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
           meta: { resolvedTo: 'global', globalUid: checked.global.uid },
         });
       }
-      if (!existing && entity === 'saved-recipe') {
-        // Already saved (from another device): the existing link is the answer.
-        const already = [...records.values()].find(
-          (record) =>
-            record.entity === 'saved-recipe' &&
-            !record.deletedAt &&
-            record.data.recipeUid === checked.data.recipeUid,
-        );
-        if (already) {
-          return json(200, {
-            data: serialize(already),
-            meta: { resolvedTo: 'existing', existingUid: already.uid },
-          });
-        }
-      }
       if (!existing) {
         if (body.baseVersion !== 0) return errorResponse(404, 'NOT_FOUND', 'No existe.');
         seq += 1;
@@ -817,7 +1026,11 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
       existing.version += 1;
       existing.changeSeq = seq;
       existing.lastOpId = opId;
-      existing.data = checked.data;
+      // Who a copy came from is not part of what the client writes.
+      existing.data =
+        entity === 'recipe' && existing.data.copiedFrom
+          ? { ...checked.data, copiedFrom: existing.data.copiedFrom }
+          : checked.data;
       return json(200, { data: serialize(existing) });
     }
 
@@ -946,6 +1159,7 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
         owner: { username: 'lucia' },
         isOwner: false,
         isSaved: false,
+        copiedFrom: null,
         ...overrides,
       };
       foreign.set(recipe.uid, { recipe, visible: true });
@@ -957,10 +1171,7 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
       if (!entry) return;
       entry.recipe = { ...entry.recipe, ...patch, uid, version: entry.recipe.version + 1 };
     },
-    /**
-     * Its author deleted it or made it private (decision Q-05). The tester's
-     * link is not touched and nothing reaches the tester's feed.
-     */
+    /** Its author deleted it or made it private: the tester's copies are not touched. */
     hideForeign(uid: string) {
       const entry = foreign.get(uid);
       if (entry) entry.visible = false;
@@ -982,16 +1193,54 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
       existing.deletedAt = '2026-12-07T18:00:00.000Z';
       if (existing.entity === 'pantry-plan') cascadePlanDeletion(uid);
     },
-    /** A product marked "on another device". */
-    remoteCheck(uid: string, checked: boolean, checkedAt: string) {
+    /** A product marked "on another device", or by a member of the shared list. */
+    remoteCheck(uid: string, checked: boolean, checkedAt: string, checkedBy = 'tester') {
       const item = live(uid, 'shopping-list-item');
       if (!item) return;
       seq += 1;
       item.version += 1;
       item.changeSeq = seq;
       item.lastOpId = 'another-device';
-      item.data = { ...item.data, checked, checkedAt };
+      item.data = { ...item.data, checked, checkedAt, checkedBy };
     },
+    /**
+     * A list another user shared with a link. Returns its token; the tester
+     * becomes a member the first time it opens it.
+     */
+    shareForeignList(
+      init: Partial<Omit<ForeignShared, 'members' | 'revoked'>> & { members?: string[] } = {},
+    ): string {
+      const token = newShareToken();
+      foreignShared.set(token, {
+        planName: 'Semana del 14 dic',
+        startDate: '2026-12-14',
+        endDate: '2026-12-20',
+        ownerName: 'ana',
+        generatedAt: '2026-12-14T10:00:00.000Z',
+        items: [],
+        ...init,
+        members: new Set(init.members ?? []),
+        revoked: false,
+      });
+      return token;
+    },
+    /** The owner stopped sharing it: the link answers 404 and every member is removed. */
+    revokeForeignList(token: string) {
+      const entry = foreignShared.get(token);
+      if (entry) {
+        entry.revoked = true;
+        entry.members.clear();
+      }
+    },
+    /** A mark made on someone else's shared list by another member. */
+    foreignCheck(token: string, itemUid: string, checked: boolean, checkedBy: string) {
+      const entry = foreignShared.get(token);
+      const at = entry?.items.findIndex((item) => item.uid === itemUid) ?? -1;
+      const item = entry?.items[at];
+      if (!entry || !item) return;
+      entry.items[at] = { ...item, checked, checkedAt: new Date().toISOString(), checkedBy };
+    },
+    foreignShared,
     /**
      * The list generated again "on another device": same products unless
      * `change` says otherwise, a new version of the list and of each product.

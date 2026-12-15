@@ -30,20 +30,24 @@ export {
   type RecipeLookup,
 } from './hooks/recipes';
 export {
-  useLibraryRecipes,
   usePublicRecipe,
   usePublicRecipeSearch,
-  useSavedRecipeUids,
-  useSavedRecipes,
-  useUnavailableSavedNotices,
-  type LibraryRecipe,
+  useRecipeCopies,
   type PublicRecipeLookup,
 } from './hooks/public-recipes';
+export {
+  useSharedList,
+  useSharedListsIndex,
+  type SharedListState,
+  type SharedListsIndexState,
+  type ToggleOutcome,
+} from './hooks/shared-list';
 export { usePlan, usePlanDraft, usePlanRecipes, usePlans, type PlanLookup } from './hooks/plans';
 export {
   useShoppingList,
   useShoppingListOutdated,
   useShoppingProgress,
+  usePlanUidForShareToken,
 } from './hooks/shopping-lists';
 export type {
   LocalImageRow,
@@ -56,11 +60,10 @@ export type {
   PlanDraftConfig,
   PlanDraftMeal,
   PlanShoppingList,
-  SavedLocalRecipe,
   ShoppingProgress,
-  UnavailableSavedNotice,
 } from './local/records';
-export { OwnRecipeError } from './repositories/saved-recipes-repository';
+export { OwnRecipeError } from './recipes/recipe-copies';
+export { ListNotSyncedError, sharedListUrl } from './shopping/list-sharing';
 export {
   LastPlanMealError,
   PlanNotFoundError,

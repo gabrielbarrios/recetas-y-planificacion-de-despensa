@@ -137,20 +137,24 @@ describe('PlansRepository', () => {
     expect(await all()).toEqual([]);
   });
 
-  it('accepts a saved recipe of somebody else, but not once it stopped being available', async () => {
+  it("accepts the copy of somebody else's recipe, never the original", async () => {
     const mole = ws.server.publishForeign({ name: 'Mole de olla', mealTypes: ['comida'] });
-    await ws.savedRecipes.save(mole);
-    const meals: PlanInput['meals'] = [
-      { date: '2026-12-07', mealType: 'comida', recipeUid: mole.uid },
-    ];
+    const copy = await ws.recipeCopies.save(mole);
 
-    const plan = await ws.plans.accept(dayPlan(meals, { mealTypes: ['comida'] }));
-    expect(plan.meals[0]?.recipeName).toBe('Mole de olla');
-
-    await ws.savedRecipes.markUnavailable(mole.uid);
-    await expect(ws.plans.accept(dayPlan(meals, { mealTypes: ['comida'] }))).rejects.toBeInstanceOf(
-      PlanRecipesUnavailableError,
+    const plan = await ws.plans.accept(
+      dayPlan([{ date: '2026-12-07', mealType: 'comida', recipeUid: copy.uid }], {
+        mealTypes: ['comida'],
+      }),
     );
+    expect(plan.meals[0]).toMatchObject({ recipeUid: copy.uid, recipeName: 'Mole de olla' });
+
+    await expect(
+      ws.plans.accept(
+        dayPlan([{ date: '2026-12-07', mealType: 'comida', recipeUid: mole.uid }], {
+          mealTypes: ['comida'],
+        }),
+      ),
+    ).rejects.toBeInstanceOf(PlanRecipesUnavailableError);
   });
 
   it('changing one slot keeps the others and compacts with the pending creation', async () => {

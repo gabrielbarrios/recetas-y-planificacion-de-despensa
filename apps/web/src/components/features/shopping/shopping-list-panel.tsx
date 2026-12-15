@@ -10,9 +10,11 @@ import {
   PartyPopper,
   Printer,
   RefreshCw,
+  Share2,
   ShoppingBasket,
   Store,
   UserRound,
+  UsersRound,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useMemo, useState } from 'react';
@@ -35,6 +37,8 @@ import {
   type LocalShoppingItem,
 } from '@/data';
 import type { MealTypeNames } from '../plans/plan-text';
+import { CheckedByTag } from './checked-by-tag';
+import { ShareListDialog, membersText } from './share-list-dialog';
 import { ShoppingPrintView } from './shopping-print-view';
 import {
   MANUAL_ITEM_LABEL,
@@ -77,6 +81,11 @@ function ProductRow({ row, mealTypeNames, onToggle }: RowProps) {
             {row.text.ingredient}
           </span>
         </Checkbox>
+        {row.checked && row.item.checkedBy ? (
+          <span className="ml-9 inline-flex min-h-11 items-center">
+            <CheckedByTag username={row.item.checkedBy} />
+          </span>
+        ) : null}
         {row.isManual ? (
           // Outside the checkbox label: the product reads as itself.
           <p className="ml-9 inline-flex min-h-11 shrink-0 items-center gap-1 text-sm text-fg-muted">
@@ -204,6 +213,7 @@ export function ShoppingListPanel({ plan, mealTypeNames }: ShoppingListPanelProp
   const [hideChecked, setHideChecked] = useState(false);
   const [isUpdating, setUpdating] = useState(false);
   const [isMakingPdf, setMakingPdf] = useState(false);
+  const [isSharing, setSharing] = useState(false);
 
   const items = shopping?.items;
   const sections = useMemo(() => shoppingSections(items ?? []), [items]);
@@ -379,6 +389,18 @@ export function ShoppingListPanel({ plan, mealTypeNames }: ShoppingListPanelProp
   }
 
   const complete = bought === total;
+  const share = shopping.list.share ?? null;
+  const shareNote = share ? (
+    <p data-shopping-shared className="flex items-start gap-2 text-sm text-fg-muted">
+      <UsersRound aria-hidden="true" size={16} className="mt-0.5 shrink-0" />
+      <span>
+        Lista compartida por enlace.{' '}
+        {share.members.length > 0
+          ? `${membersText(share.members.map((member) => member.username))}.`
+          : 'Nadie la ha abierto todavía.'}
+      </span>
+    </p>
+  ) : null;
 
   return (
     <>
@@ -415,7 +437,15 @@ export function ShoppingListPanel({ plan, mealTypeNames }: ShoppingListPanelProp
               Imprimir
             </Button>
             {review}
+            <Button
+              variant="secondary"
+              icon={<Share2 aria-hidden="true" size={20} />}
+              onPress={() => setSharing(true)}
+            >
+              Compartir lista
+            </Button>
           </div>
+          {shareNote}
           {atHomeNote}
         </div>
 
@@ -447,6 +477,13 @@ export function ShoppingListPanel({ plan, mealTypeNames }: ShoppingListPanelProp
           ))}
         </div>
       </section>
+
+      <ShareListDialog
+        isOpen={isSharing}
+        onOpenChange={setSharing}
+        list={shopping.list}
+        plan={plan}
+      />
 
       <ShoppingPrintView
         planName={plan.name}

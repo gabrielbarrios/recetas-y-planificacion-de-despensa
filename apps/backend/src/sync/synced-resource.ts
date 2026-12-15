@@ -84,6 +84,12 @@ export interface SyncedEntity<
   /** Public representation as its owner sees it. Use `commonFields` for the shared part. */
   serialize(row: SyncedRow): TRecord;
   /**
+   * Loads onto rows what `serialize` needs and `populate` cannot express (the
+   * members of a shared list). Runs on every batch of rows read for the feed
+   * and on the row `findByUid` returns; a fixed number of queries per batch.
+   */
+  hydrate?(rows: SyncedRow[]): Promise<void>;
+  /**
    * What a PUT answers when it is more than the feed record (a shopping list
    * answers with its products). Runs inside the write transaction, on the
    * row read back whole. A conflict still carries `serialize(row)`.
@@ -152,13 +158,14 @@ export function populateOf(entity: Pick<SyncedEntity, 'populate'>): Record<strin
 }
 
 export async function findByUid(
-  entity: Pick<SyncedEntity, 'contentType' | 'populate'>,
+  entity: Pick<SyncedEntity, 'contentType' | 'populate' | 'hydrate'>,
   uid: string,
 ): Promise<SyncedRow | null> {
   const row: SyncedRow | null = await strapi.db.query(entity.contentType).findOne({
     where: { uid },
     populate: populateOf(entity),
   });
+  if (row) await entity.hydrate?.([row]);
   return row;
 }
 
@@ -317,7 +324,13 @@ export interface DeleteInput {
 export async function deleteSyncedResource(
   entity: Pick<
     SyncedEntity,
-    'contentType' | 'populate' | 'serialize' | 'foreignError' | 'beforeDelete' | 'afterDelete'
+    | 'contentType'
+    | 'populate'
+    | 'hydrate'
+    | 'serialize'
+    | 'foreignError'
+    | 'beforeDelete'
+    | 'afterDelete'
   >,
   input: DeleteInput,
 ): Promise<void> {
@@ -361,6 +374,13 @@ export function readOpId(ctx: Ctx): string {
     throw badRequest(`Falta la cabecera ${IDEMPOTENCY_HEADER} o no es un UUID.`);
   }
   return result.data;
+}
+
+/** The Idempotency-Key of a write that does not require one: null when absent, 400 when malformed. */
+export function readOptionalOpId(ctx: Ctx): string | null {
+  const header = ctx.get(IDEMPOTENCY_HEADER);
+  if (header === '') return null;
+  return readOpId(ctx);
 }
 
 /**

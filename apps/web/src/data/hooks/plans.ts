@@ -1,10 +1,10 @@
 'use client';
 
 import { useMemo } from 'react';
-import type { LocalPlan, PlanDraft } from '../local/records';
+import type { LocalPlan, LocalRecipe, PlanDraft } from '../local/records';
 import { useWorkspace } from './index';
 import { useLiveValue } from './live';
-import { useLibraryRecipes, type LibraryRecipe } from './public-recipes';
+import { useRecipes } from './recipes';
 
 /** Every accepted plan, by start date. `undefined` while the first read is pending. */
 export function usePlans(): LocalPlan[] | undefined {
@@ -33,10 +33,9 @@ export function usePlanDraft(): PlanDraft | null | undefined {
 }
 
 /**
- * The recipes a plan may use (USER_FLOWS §5, step 2): the user's own and the
- * ones saved from other people that are still available. Never others.
+ * The recipes a plan may use (USER_FLOWS §5, step 2): the user's own,
+ * including the copies saved from other people's public recipes. Never others.
  */
-export function usePlanRecipes(): LibraryRecipe[] | undefined {
-  const library = useLibraryRecipes();
-  return useMemo(() => library?.filter((recipe) => recipe.unavailable !== true), [library]);
+export function usePlanRecipes(): LocalRecipe[] | undefined {
+  return useRecipes();
 }

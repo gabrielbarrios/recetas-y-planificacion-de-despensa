@@ -22,17 +22,20 @@ import {
   type TableName,
   type Unsubscribe,
 } from '@despensa/shared';
-import type { ShoppingListData, ShoppingListItem, ShoppingListItemData } from '@despensa/types';
-import { shoppingListItemSchema } from '@despensa/validation';
+import type {
+  ShoppingListData,
+  ShoppingListItem,
+  ShoppingListItemData,
+  ShoppingListShare,
+} from '@despensa/types';
+import { shoppingListItemSchema, shoppingListShareSchema } from '@despensa/validation';
 import type {
   LocalPlan,
   LocalRecipe,
-  LocalSavedLink,
   LocalShoppingItem,
   LocalShoppingList,
   LocalUnit,
   PlanShoppingList,
-  SavedRecipeCopy,
   ShoppingProgress,
 } from '../local/records';
 import type { CatalogRef } from './catalog-repository';
@@ -41,7 +44,7 @@ import type { StoresRepository } from './stores-repository';
 import { SyncedRepository, type SyncedRepositoryOptions } from './synced-repository';
 import type { UnitsRepository } from './units-repository';
 
-type ListContent = Pick<LocalShoppingList, 'planUid' | 'generatedAt'>;
+type ListContent = Pick<LocalShoppingList, 'planUid' | 'generatedAt' | 'share'>;
 
 /** What a list is computed from, read in one go. */
 interface ListInputs {
@@ -51,14 +54,7 @@ interface ListInputs {
 }
 
 /** Tables a list is computed from; a change in any of them may leave it out of date. */
-const SOURCE_TABLES: TableName[] = [
-  'plans',
-  'recipes',
-  'savedRecipes',
-  'savedRecipeCopies',
-  'units',
-  'stores',
-];
+const SOURCE_TABLES: TableName[] = ['plans', 'recipes', 'units', 'stores'];
 
 const clip = (text: string): string => text.slice(0, SHOPPING_LIST_LIMITS.nameMax);
 
@@ -123,11 +119,13 @@ interface RemoteList {
   deleted: boolean;
   /** Null when the answer did not bring the products. */
   items: ShoppingListItem[] | null;
+  /** How the server has it shared; undefined when the answer did not say. */
+  share: ShoppingListShare | null | undefined;
 }
 
 function readRemote(current: unknown): RemoteList | null {
   if (typeof current !== 'object' || current === null) return null;
-  const { uid, version, deletedAt, generatedAt, items } = current as Record<string, unknown>;
+  const { uid, version, deletedAt, generatedAt, items, share } = current as Record<string, unknown>;
   if (typeof version !== 'number') return null;
   let parsed: ShoppingListItem[] | null = null;
   if (Array.isArray(items)) {
@@ -147,6 +145,10 @@ function readRemote(current: unknown): RemoteList | null {
     generatedAt: typeof generatedAt === 'string' ? generatedAt : null,
     deleted: typeof deletedAt === 'string',
     items: parsed,
+    share:
+      share === undefined
+        ? undefined
+        : (shoppingListShareSchema.nullable().safeParse(share).data ?? null),
   };
 }
 
@@ -223,6 +225,8 @@ export interface ShoppingListsRepositoryOptions extends Omit<SyncedRepositoryOpt
     units: UnitsRepository;
     stores: StoresRepository;
   };
+  /** Username of the account: who the marks made on this device are by. */
+  username?: string;
 }
 
 /** A product added by hand in "Revisa tu despensa", as the form gives it. */
@@ -244,18 +248,37 @@ export class ShoppingListNotFoundError extends Error {
 
 export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, ListContent> {
   private readonly catalog: ShoppingListsRepositoryOptions['catalog'];
+  private readonly username: string | null;
 
-  constructor({ catalog, ...options }: ShoppingListsRepositoryOptions) {
+  constructor({ catalog, username, ...options }: ShoppingListsRepositoryOptions) {
     super({ ...options, entity: 'shopping-list' });
     this.catalog = catalog;
+    this.username = username ?? null;
   }
 
   override get tables(): TableName[] {
     return ['shoppingLists', 'shoppingListItems', ...SOURCE_TABLES, 'outbox', 'conflicts'];
   }
 
-  protected override async toLocal(data: ShoppingListData): Promise<ListContent> {
-    return { planUid: data.planUid, generatedAt: data.generatedAt };
+  protected override async toLocal(
+    data: ShoppingListData,
+    existing: LocalShoppingList | undefined,
+  ): Promise<ListContent> {
+    // The link is not part of the content: only the share endpoints change it.
+    return { planUid: data.planUid, generatedAt: data.generatedAt, share: existing?.share ?? null };
+  }
+
+  /**
+   * Writes on the device how the list is shared, as the share endpoints just
+   * answered. Not queued: the server already has it, and the feed brings the
+   * header with it later.
+   */
+  async applyShare(listUid: string, share: ShoppingListShare | null): Promise<void> {
+    await this.store.transaction(['shoppingLists'], async (tx) => {
+      const list = await tx.get<LocalShoppingList>('shoppingLists', listUid);
+      if (!list || list.deletedAt !== null) return;
+      await tx.put<LocalShoppingList>('shoppingLists', { ...list, share });
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -500,6 +523,8 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
           ...item,
           checked,
           checkedAt,
+          // The server records the same once the mark arrives.
+          checkedBy: this.username,
           syncState: 'pending',
         });
         const payload: ShoppingCheckPayload = { listUid: item.listUid, checked, checkedAt };
@@ -623,6 +648,7 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
         await tx.put<LocalShoppingList>('shoppingLists', {
           ...list,
           generatedAt: remote.generatedAt ?? list.generatedAt,
+          share: remote.share === undefined ? (list.share ?? null) : remote.share,
           version: remote.version,
           syncState: 'synced',
         });
@@ -644,6 +670,7 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
       await tx.put<LocalShoppingList>('shoppingLists', {
         ...list,
         generatedAt: data.generatedAt,
+        share: remote.share === undefined ? (list.share ?? null) : remote.share,
         version: remote.version,
         syncState: 'pending',
       });
@@ -725,15 +752,9 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
     );
   }
 
-  /** Recipes the user can cook from (own and saved ones still available), units and stores. */
+  /** Recipes the user can cook from (their own, copies included), units and stores. */
   private async inputs(tx: LocalStore): Promise<ListInputs> {
     const recipes: ShoppingRecipe[] = await tx.query<LocalRecipe>('recipes');
-    const saved = new Set(
-      (await tx.query<LocalSavedLink>('savedRecipes')).map((link) => link.recipeUid),
-    );
-    for (const copy of await tx.query<SavedRecipeCopy>('savedRecipeCopies')) {
-      if (saved.has(copy.uid) && copy.unavailable !== true) recipes.push(copy);
-    }
     return {
       recipes,
       units: await tx.query<LocalUnit>('units'),
@@ -767,6 +788,9 @@ export class ShoppingListsRepository extends SyncedRepository<ShoppingListData, 
       await tx.put<LocalShoppingItem>('shoppingListItems', {
         ...item,
         listUid,
+        // Who made a mark stays while the mark is the same one.
+        checkedBy:
+          before && before.checkedAt === item.checkedAt ? (before.checkedBy ?? null) : null,
         version: before?.version ?? 0,
         updatedAt: timestamp,
         deletedAt: null,

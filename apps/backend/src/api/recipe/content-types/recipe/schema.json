@@ -97,6 +97,14 @@
       "type": "media",
       "multiple": false,
       "allowedTypes": ["images"]
+    },
+    "copiedFromUid": {
+      "type": "string",
+      "maxLength": 36
+    },
+    "copiedFromAuthor": {
+      "type": "string",
+      "maxLength": 255
     }
   }
 }

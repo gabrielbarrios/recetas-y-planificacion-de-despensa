@@ -5,6 +5,7 @@ import { CalendarPlus, CookingPot, Plus, ShoppingBasket } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import { Alert, ButtonLink, EmptyState, Skeleton, SkeletonGroup, plural } from '@/components/ui';
 import { usePlanDraft, usePlanRecipes, usePlans, type LocalPlan } from '@/data';
+import { SharedWithYou } from '../shared-list/shared-with-you';
 import { PageHeader } from '../shell/page-header';
 import { PlanList } from './plan-list';
 
@@ -132,7 +133,8 @@ function sortByStart(plans: readonly LocalPlan[]): LocalPlan[] {
 
 /**
  * Despensa (USER_FLOWS §5, decision Q-07): every saved plan, past ones
- * included, by start date, and the way into "Nuevo plan".
+ * included, by start date, the way into "Nuevo plan", and the lists other
+ * people shared with the user.
  */
 export function PantryScreen() {
   const plans = usePlans();
@@ -190,6 +192,9 @@ export function PantryScreen() {
             Crea un plan para generar tu lista del súper.
           </EmptyState>
         )}
+        <div className="mt-6">
+          <SharedWithYou />
+        </div>
       </>
     );
   }
@@ -213,6 +218,7 @@ export function PantryScreen() {
           </p>
         </div>
         <PlanList plans={ordered} today={today} label="Todos tus planes" />
+        <SharedWithYou />
       </div>
     </>
   );

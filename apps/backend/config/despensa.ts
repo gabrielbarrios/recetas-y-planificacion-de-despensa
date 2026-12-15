@@ -14,6 +14,8 @@ export interface DespensaConfig {
     upload: { max: number; windowMs: number };
     search: { max: number; windowMs: number };
   };
+  /** Conversion of saved links into copies at every start (src/recipes/migrate-saved.ts). */
+  savedRecipesMigration: { enabled: boolean };
   /** Scheduled purge of soft-deleted records (src/sync/purge.ts). */
   purge: {
     enabled: boolean;
@@ -46,12 +48,15 @@ const config = ({ env }: Core.Config.Shared.ConfigParams): DespensaConfig => ({
       max: env.int('UPLOAD_RATE_LIMIT_MAX', 30),
       windowMs: env.int('UPLOAD_RATE_LIMIT_WINDOW_MINUTES', 60) * 60 * 1000,
     },
-    // Public recipe search and the check of saved recipes: per user, each
-    // with its own counter.
+    // Public recipe search, the check of saved recipes and reading shared
+    // lists: per user, each with its own counter.
     search: {
       max: env.int('SEARCH_RATE_LIMIT_MAX', 60),
       windowMs: env.int('SEARCH_RATE_LIMIT_WINDOW_SECONDS', 60) * 1000,
     },
+  },
+  savedRecipesMigration: {
+    enabled: env.bool('SAVED_RECIPES_MIGRATION_ENABLED', true),
   },
   purge: {
     enabled: env.bool('PURGE_ENABLED', true),

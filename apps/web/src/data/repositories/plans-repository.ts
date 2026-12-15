@@ -9,7 +9,7 @@ import {
 } from '@despensa/shared';
 import type { PlanData, PlanInput, PlanMeal } from '@despensa/types';
 import { planDataSchema } from '@despensa/validation';
-import type { LocalPlan, LocalRecipe, LocalSavedLink, SavedRecipeCopy } from '../local/records';
+import type { LocalPlan, LocalRecipe } from '../local/records';
 import { NEW_PLAN_DRAFT_UID } from './plan-drafts-repository';
 import type { ShoppingListsRepository } from './shopping-lists-repository';
 import { SyncedRepository, type SyncedRepositoryOptions } from './synced-repository';
@@ -25,8 +25,7 @@ export class PlanNotFoundError extends Error {
 }
 
 /**
- * A plan points at recipes that are no longer available (deleted, or saved
- * ones whose author made them private). The server would refuse it with
+ * A plan points at recipes that are no longer available (deleted). The server would refuse it with
  * `422 REFERENCE_NOT_FOUND` (API_SPECIFICATION §7); saying so here lets the
  * user fix the slots before anything is queued.
  */
@@ -108,8 +107,6 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
         'plans',
         'planDrafts',
         'recipes',
-        'savedRecipes',
-        'savedRecipeCopies',
         'outbox',
         'conflicts',
         ...this.shoppingLists.tables,
@@ -234,16 +231,10 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
 
   // ---------------------------------------------------------------------------
 
-  /** Names of the recipes a plan may use: the user's own and the saved ones still available. */
+  /** Names of the recipes a plan may use: the user's own, copies of other people's included. */
   private async availableNames(tx: LocalStore): Promise<Map<string, string>> {
     const names = new Map<string, string>();
     for (const recipe of await tx.query<LocalRecipe>('recipes')) names.set(recipe.uid, recipe.name);
-    const saved = new Set(
-      (await tx.query<LocalSavedLink>('savedRecipes')).map((link) => link.recipeUid),
-    );
-    for (const copy of await tx.query<SavedRecipeCopy>('savedRecipeCopies')) {
-      if (saved.has(copy.uid) && copy.unavailable !== true) names.set(copy.uid, copy.name);
-    }
     return names;
   }
 

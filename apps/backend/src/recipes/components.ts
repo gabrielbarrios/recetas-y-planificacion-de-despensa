@@ -117,6 +117,8 @@ export function assertRecipeLayout(app: Core.Strapi): void {
 
   const recipe = app.db.metadata.get(RECIPE_UID);
   const attributes = recipe.attributes as Record<string, { joinTable?: JoinTable }>;
+  const copiedFrom = (attributes as Record<string, { columnName?: string }>).copiedFromUid;
+  expect('copiedFromUid column', copiedFrom?.columnName, 'copied_from_uid');
   for (const field of ['ingredients', 'steps']) {
     const joinTable = attributes[field]?.joinTable;
     expect(`${field} join table`, joinTable?.name, RECIPE_COMPONENTS_TABLE);

@@ -1,0 +1,33 @@
+{
+  "kind": "collectionType",
+  "collectionName": "shopping_list_members",
+  "info": {
+    "singularName": "shopping-list-member",
+    "pluralName": "shopping-list-members",
+    "displayName": "Shopping list member",
+    "description": "A user who opened the share link of a shopping list of somebody else. Not synced, not exposed by the API."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "list": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::shopping-list.shopping-list",
+      "useJoinTable": false
+    },
+    "user": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::users-permissions.user",
+      "useJoinTable": false,
+      "private": true
+    },
+    "joinedAt": {
+      "type": "datetime",
+      "required": true
+    }
+  }
+}

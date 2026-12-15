@@ -9,6 +9,7 @@ import { useForm } from 'react-hook-form';
 import { Alert, Button, TextField } from '@/components/ui';
 import { useSessionManager, useSessionState } from '@/data';
 import { AccountSwitchDialog, type AccountConflict } from './account-switch-dialog';
+import { SHARED_INTRO, useReturnTarget } from '../shell/session-gate';
 import { AUTH_LINK, AuthScreen } from './auth-screen';
 import { FormErrorSummary } from './form-error-summary';
 import { useAuthForm } from './use-auth-form';
@@ -18,6 +19,7 @@ const FIELDS = ['identifier', 'password'] as const;
 export function LoginForm() {
   const session = useSessionManager();
   const state = useSessionState();
+  const returnTarget = useReturnTarget();
   const [conflict, setConflict] = useState<AccountConflict | null>(null);
 
   const form = useForm<LoginInput>({
@@ -44,11 +46,15 @@ export function LoginForm() {
   return (
     <AuthScreen
       title="Inicia sesión"
-      intro="Entra para ver tus recetas, planes y listas de compras."
+      intro={
+        returnTarget.toSharedList
+          ? SHARED_INTRO
+          : 'Entra para ver tus recetas, planes y listas de compras.'
+      }
       footer={
         <p>
           ¿No tienes cuenta?{' '}
-          <Link href="/registro/" className={AUTH_LINK}>
+          <Link href={`/registro/${returnTarget.query}`} className={AUTH_LINK}>
             Crear cuenta
           </Link>
         </p>

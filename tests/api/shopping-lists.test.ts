@@ -728,6 +728,8 @@ describe('reviewing the pantry: products added by hand and excluded ones', () =>
       ...list.items[0],
       checked: true,
       checkedAt: at(5),
+      // Who made the mark (the owner here; a member of a shared list elsewhere).
+      checkedBy: shopper.username,
       version: 2,
       updatedAt: response.body.data.updatedAt,
     });
@@ -799,6 +801,8 @@ describe('PATCH /shopping-list-items/:uid', () => {
       ...list.items[0],
       checked: true,
       checkedAt: at(5),
+      // Who made the mark (the owner here; a member of a shared list elsewhere).
+      checkedBy: shopper.username,
       version: 2,
       updatedAt: marked.updatedAt,
     });

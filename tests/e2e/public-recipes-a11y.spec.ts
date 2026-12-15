@@ -59,13 +59,18 @@ test.describe('axe and keyboard: Buscar and public recipes', () => {
     const save = page.getByRole('button', { name: 'Guardar receta' });
     await save.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('button', { name: 'Quitar de guardadas' })).toBeVisible();
+    // Focus follows to the link to the new copy.
+    const myCopy = page.getByRole('link', { name: 'Ver mi copia' });
+    await expect(myCopy).toBeFocused();
     await expectNoAxeViolations(page, 'public detail, saved');
+    await page.keyboard.press('Enter');
+    await expect(h1(page, name)).toBeVisible();
+    await expectNoAxeViolations(page, 'own copy, credited to the author');
 
     await page.goto('/recetas/');
     await expectInApp(page, 'Recetas');
     await expect(card(page, new RegExp(`Birria ${id}`))).toBeVisible();
-    await expectNoAxeViolations(page, 'recipes, with a saved one');
+    await expectNoAxeViolations(page, 'recipes, with a copy');
   });
 
   test('375 px: Buscar and the public detail do not scroll sideways', async ({ page }) => {

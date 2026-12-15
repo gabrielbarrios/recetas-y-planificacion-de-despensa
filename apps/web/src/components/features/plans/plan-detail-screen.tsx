@@ -30,7 +30,7 @@ import {
   usePlanRecipes,
   useSyncProblems,
   useWorkspace,
-  type LibraryRecipe,
+  type LocalRecipe,
   type LocalPlan,
 } from '@/data';
 import { PageHeader } from '../shell/page-header';
@@ -77,7 +77,7 @@ function PlanLoading() {
 
 interface PlanDetailProps {
   plan: LocalPlan;
-  recipes: readonly LibraryRecipe[];
+  recipes: readonly LocalRecipe[];
   mealTypeNames: ReadonlyMap<string, string>;
   /** The plan is about to be deleted: keep showing it until the screen changes. */
   onLeaving: (leaving: boolean) => void;

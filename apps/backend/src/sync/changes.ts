@@ -53,6 +53,7 @@ async function readChanges(
         ...(limit === null ? {} : { limit }),
         populate: entity.populate,
       });
+      await entity.hydrate?.(rows.filter((row) => !row.deletedAt));
       return rows.map((row) => toChange(entity, row));
     }),
   );

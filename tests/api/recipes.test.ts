@@ -114,6 +114,8 @@ describe('PUT /recipes/:uid — create (API_SPECIFICATION §5)', () => {
       owner: { username: user.username },
       isOwner: true,
       isSaved: false,
+      // Only copies of somebody else's recipe carry a credit (§6).
+      copiedFrom: null,
     });
 
     // GET returns the very same thing.

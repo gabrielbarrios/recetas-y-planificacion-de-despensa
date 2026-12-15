@@ -71,6 +71,9 @@ export function runPurge(env: Record<string, string> = {}): Promise<PurgeResult>
         NODE_ENV: 'production',
         DATABASE_NAME: TEST_DATABASE,
         STRAPI_TELEMETRY_DISABLED: 'true',
+        // Loading the backend would also convert the saved links that these
+        // tests rely on into copies (that conversion has its own tests).
+        SAVED_RECIPES_MIGRATION_ENABLED: 'false',
         ...env,
       },
     });

@@ -69,34 +69,26 @@ describe('ThumbnailCache', () => {
     expect(fetchImage).toHaveBeenCalledTimes(1);
   });
 
-  it('downloads the thumbnail of the saved recipes that are still available', async () => {
+  it("downloads the thumbnail of copies of other people's recipes, and drops it with the copy", async () => {
     const image = (name: string) => ({
       url: `http://api.test/uploads/${name}.webp`,
       thumbnailUrl: `http://api.test/uploads/thumb_${name}.webp`,
       width: 800,
       height: 800,
     });
-    const tacos = ws.server.publishForeign({ name: 'Tacos', image: image('tacos') });
-    const mole = ws.server.publishForeign({ name: 'Mole', image: image('mole') });
-    await ws.savedRecipes.save(tacos);
-    await ws.savedRecipes.save(mole);
-    await ws.engine.runCycle();
-
-    await cache.refresh();
-    expect((await images()).map((row) => row.recipeUid).sort()).toEqual(
-      [tacos.uid, mole.uid].sort(),
+    const tacos = await ws.recipeCopies.save(
+      ws.server.publishForeign({ name: 'Tacos', image: image('tacos') }),
     );
+    // The original is never cached: only the copy, with a picture of its own.
+    expect(tacos.image?.url).not.toBe(image('tacos').url);
 
-    // Its author made it private: the copy leaves the device with its content.
-    ws.server.hideForeign(mole.uid);
-    await ws.refreshSaved();
-    expect(await cache.refresh()).toMatchObject({ removed: 1 });
+    expect(await cache.refresh()).toMatchObject({ downloaded: 1 });
     expect((await images()).map((row) => row.recipeUid)).toEqual([tacos.uid]);
 
-    // Taken out of the saved ones: its picture goes too.
-    await ws.savedRecipes.unsave(tacos.uid);
-    expect(await cache.refresh()).toMatchObject({ removed: 1 });
+    // Deleting the copy takes its picture with it.
+    await ws.recipes.remove(tacos.uid);
     expect(await images()).toEqual([]);
+    expect(await cache.refresh()).toMatchObject({ downloaded: 0 });
   });
 
   it('replaces the copy when the recipe shows another picture and drops it when the recipe is deleted', async () => {

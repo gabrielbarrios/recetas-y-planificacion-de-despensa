@@ -10,11 +10,15 @@ import {
 import { assertPlanLayout } from '../plans/meals';
 import { PANTRY_PLANS_TABLE } from '../plans/models';
 import { assertRecipeLayout } from '../recipes/components';
+import { RECIPE_COPY_INDEX } from '../recipes/copy';
 import { PUBLIC_LIVE_SQL } from '../recipes/public';
 import { assertShoppingLayout } from '../shopping/items';
 import {
   SHOPPING_LIST_ITEMS_TABLE,
+  SHOPPING_LIST_MEMBER_INDEX,
+  SHOPPING_LIST_MEMBERS_TABLE,
   SHOPPING_LIST_PLAN_INDEX,
+  SHOPPING_LIST_SHARE_INDEX,
   SHOPPING_LISTS_TABLE,
 } from '../shopping/models';
 import { syncedEntities } from '../sync/entities';
@@ -153,6 +157,36 @@ function definitions(strapi: Core.Strapi): IndexDefinition[] {
       columns: `${OWNER_COLUMN}, recipe_id`,
       unique: true,
       where: 'deleted_at IS NULL',
+    },
+    // A user holds one live copy of a given recipe; also answers `isSaved`
+    // and the copies a plan is pointed at (recipes/copy.ts).
+    {
+      name: RECIPE_COPY_INDEX,
+      table: RECIPES_TABLE,
+      columns: `${OWNER_COLUMN}, copied_from_uid`,
+      unique: true,
+      where: 'deleted_at IS NULL AND copied_from_uid IS NOT NULL',
+    },
+    // A shared list is found by the hash of its link's token (shopping/share.ts).
+    {
+      name: SHOPPING_LIST_SHARE_INDEX,
+      table: SHOPPING_LISTS_TABLE,
+      columns: 'share_token_hash',
+      unique: true,
+      where: 'share_token_hash IS NOT NULL',
+    },
+    // A user joins a shared list once…
+    {
+      name: SHOPPING_LIST_MEMBER_INDEX,
+      table: SHOPPING_LIST_MEMBERS_TABLE,
+      columns: 'list_id, user_id',
+      unique: true,
+    },
+    // …and GET /shared-lists looks the lists of a user up.
+    {
+      name: 'shopping_list_members_user_idx',
+      table: SHOPPING_LIST_MEMBERS_TABLE,
+      columns: 'user_id',
     },
     // A plan has one live shopping list.
     {

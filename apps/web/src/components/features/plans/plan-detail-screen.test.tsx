@@ -299,10 +299,9 @@ describe('PlanDetailScreen', () => {
   });
 
   describe('a plan the server refused', () => {
-    /** A plan whose only recipe stopped being public before it was sent. */
+    /** A plan whose only recipe was deleted on another device before it was sent. */
     const refused = async () => {
-      const mole = ws.server.publishForeign({ name: 'Mole de olla', mealTypes: ['cena'] });
-      await ws.savedRecipes.save(mole);
+      const mole = await ws.recipes.save(draft({ name: 'Mole de olla', mealTypes: ['cena'] }));
       await ws.engine.runCycle();
       const plan = await ws.plans.accept(
         planInput({
@@ -310,7 +309,7 @@ describe('PlanDetailScreen', () => {
           meals: [{ date: '2026-12-07', mealType: 'cena', recipeUid: mole.uid }],
         }),
       );
-      ws.server.hideForeign(mole.uid);
+      ws.server.remoteDelete(mole.uid);
       await ws.engine.runCycle();
       return plan;
     };

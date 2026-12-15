@@ -4,7 +4,7 @@ import { normalizeName } from '@despensa/shared';
 import { Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button, Dialog, TextField, plural } from '@/components/ui';
-import type { LibraryRecipe } from '@/data';
+import type { LocalRecipe } from '@/data';
 import { mealTypeName, type MealTypeNames } from './plan-text';
 
 /** Rows drawn at once; typing narrows the list down. */
@@ -18,13 +18,13 @@ export interface RecipePickerDialogProps {
   /** Meal type of the slot: its recipes are listed first. */
   mealType: string;
   /** Every recipe the plan may use; the filters of the plan do not apply here. */
-  recipes: readonly LibraryRecipe[];
+  recipes: readonly LocalRecipe[];
   mealTypeNames: MealTypeNames;
   /** Recipe the slot has now, if any. */
   currentUid: string | null;
   /** Recipes already somewhere in the plan. */
   usedUids: ReadonlySet<string>;
-  onPick: (recipe: LibraryRecipe) => void;
+  onPick: (recipe: LocalRecipe) => void;
   /** Leaves the slot without a recipe. Offered only when it has one. */
   onClear: () => void;
 }

@@ -41,6 +41,12 @@ import type {
   shoppingListSchema,
   shoppingListSourceSchema,
   shoppingListWithItemsSchema,
+  recipeCopySchema,
+  shoppingListShareSchema,
+  sharedListItemSchema,
+  sharedListSchema,
+  sharedListItemCheckSchema,
+  sharedListsIndexSchema,
 } from '@despensa/validation';
 
 export type {
@@ -151,3 +157,11 @@ export type ShoppingListItemCheck = z.output<typeof shoppingListItemCheckSchema>
 export type ShoppingListItem = z.infer<typeof shoppingListItemSchema>;
 export type ShoppingList = z.infer<typeof shoppingListSchema>;
 export type ShoppingListWithItems = z.infer<typeof shoppingListWithItemsSchema>;
+
+// Copies of recipes and shared shopping lists (14 Dec 2026)
+export type RecipeCopyInput = z.input<typeof recipeCopySchema>;
+export type ShoppingListShare = z.infer<typeof shoppingListShareSchema>;
+export type SharedListItem = z.infer<typeof sharedListItemSchema>;
+export type SharedList = z.infer<typeof sharedListSchema>['data'];
+export type SharedListItemCheck = z.output<typeof sharedListItemCheckSchema>;
+export type SharedListSummary = z.infer<typeof sharedListsIndexSchema>['data'][number];

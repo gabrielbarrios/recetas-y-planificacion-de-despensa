@@ -35,11 +35,6 @@ const ENTITY_WORDS: Partial<Record<EntityName, EntityWords>> = {
   'pantry-plan': { noun: 'Plan', thisOne: 'Este plan', theOne: 'el plan' },
   ingredient: { noun: 'Ingrediente', thisOne: 'Este ingrediente', theOne: 'el ingrediente' },
   unit: { noun: 'Unidad', thisOne: 'Esta unidad', theOne: 'la unidad' },
-  'saved-recipe': {
-    noun: 'Receta guardada',
-    thisOne: 'Esta receta guardada',
-    theOne: 'la receta guardada',
-  },
 };
 
 const FALLBACK: EntityWords = {

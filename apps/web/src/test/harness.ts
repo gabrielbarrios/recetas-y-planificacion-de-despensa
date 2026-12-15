@@ -8,8 +8,10 @@ import {
 import { createInMemoryLocks } from '@/platform';
 import { ApiClient } from '@/data/api/client';
 import { PublicRecipesApi } from '@/data/api/public-recipes-api';
+import { SharedListsApi } from '@/data/api/shared-lists-api';
 import { CatalogService } from '@/data/catalog/catalog-service';
 import { DexieLocalStore } from '@/data/local/dexie-store';
+import { RecipeCopies } from '@/data/recipes/recipe-copies';
 import { IngredientsRepository } from '@/data/repositories/ingredients-repository';
 import { PlanDraftsRepository } from '@/data/repositories/plan-drafts-repository';
 import { PlansRepository } from '@/data/repositories/plans-repository';
@@ -19,12 +21,11 @@ import {
   type RecipeDraft,
   type RecipeDraftIngredient,
 } from '@/data/repositories/recipes-repository';
-import { SavedRecipesRepository } from '@/data/repositories/saved-recipes-repository';
 import { StoresRepository } from '@/data/repositories/stores-repository';
 import { UnitsRepository } from '@/data/repositories/units-repository';
 import { PublicRecipeSearch } from '@/data/search/public-recipe-search';
+import { ListSharing } from '@/data/shopping/list-sharing';
 import { createHttpSyncTransport } from '@/data/sync/http-transport';
-import { refreshSavedRecipes } from '@/data/sync/saved-recipes-refresh';
 import { createFakeServer, type FakeServer } from './fake-server';
 
 let counter = 0;
@@ -66,6 +67,7 @@ export function createTestWorkspace(
     store,
     onLocalChange,
     catalog: { ingredients, units, stores },
+    username: 'tester',
   });
   const engine = new SyncEngine(store, createHttpSyncTransport(api), {
     resolveConflict: shoppingLists.resolveConflict,
@@ -79,10 +81,12 @@ export function createTestWorkspace(
     stores,
     username: 'tester',
   });
-  const savedRecipes = new SavedRecipesRepository({ store, onLocalChange });
   const plans = new PlansRepository({ store, onLocalChange, shoppingLists });
   const planDrafts = new PlanDraftsRepository({ store });
   const publicRecipes = new PublicRecipesApi(api);
+  const sharedLists = new SharedListsApi(api);
+  const recipeCopies = new RecipeCopies({ api: publicRecipes, recipes });
+  const listSharing = new ListSharing({ api: sharedLists, shoppingLists });
   const publicSearch = new PublicRecipeSearch({
     api: publicRecipes,
     store,
@@ -102,15 +106,14 @@ export function createTestWorkspace(
     ingredients,
     units,
     recipes,
-    savedRecipes,
+    recipeCopies,
+    listSharing,
+    sharedLists,
     plans,
     shoppingLists,
     planDrafts,
     publicRecipes,
     publicSearch,
-    /** What the session runs after a sync cycle: POST /saved-recipes/check and its effects. */
-    refreshSaved: () =>
-      refreshSavedRecipes({ store, api: publicRecipes, repository: savedRecipes }),
     outbox: () => store.query<OutboxOperation>('outbox', { orderBy: 'createdAt' }),
   };
 }

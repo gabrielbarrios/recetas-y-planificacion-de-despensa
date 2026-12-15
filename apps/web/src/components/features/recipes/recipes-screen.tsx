@@ -19,10 +19,10 @@ import {
 } from '@/components/ui';
 import {
   useDailySelection,
-  useLibraryRecipes,
   useMealTypes,
   useRecipeImageSources,
-  type LibraryRecipe,
+  useRecipes,
+  type LocalRecipe,
 } from '@/data';
 import { PageHeader } from '../shell/page-header';
 import { RecipeCard } from './recipe-card';
@@ -34,7 +34,7 @@ export const RECIPES_PAGE_SIZE = 18;
 const GRID = 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-4';
 const NO_MEAL_TYPES: ReadonlyArray<{ key: string; name: string }> = [];
 
-function RecipeGrid({ recipes }: { recipes: readonly LibraryRecipe[] }) {
+function RecipeGrid({ recipes }: { recipes: readonly LocalRecipe[] }) {
   const sources = useRecipeImageSources(recipes);
   return (
     <ul className={GRID}>
@@ -45,8 +45,7 @@ function RecipeGrid({ recipes }: { recipes: readonly LibraryRecipe[] }) {
             name={recipe.name}
             imageUrl={sources.get(recipe.uid) ?? null}
             isPending={recipe.syncState === 'pending'}
-            isSaved={recipe.savedUid !== undefined}
-            isUnavailable={recipe.unavailable === true}
+            copiedFrom={recipe.copiedFrom?.authorName ?? null}
           />
         </li>
       ))}
@@ -57,12 +56,12 @@ function RecipeGrid({ recipes }: { recipes: readonly LibraryRecipe[] }) {
 /**
  * Recetas (USER_FLOWS §4, TASKS 2.19 and 3.8). Without filters: six recipes
  * picked for today, with "Ver todas". With filters or after "Ver todas":
- * every match, 18 at a time. The user's own recipes and the ones saved from
- * other people are listed together (decision Q-08), the saved ones marked.
- * Everything is read from the device.
+ * every match, 18 at a time. Every recipe is the user's own; the copies saved
+ * from other people's recipes say whose they were. Everything is read from
+ * the device.
  */
 export function RecipesScreen() {
-  const recipes = useLibraryRecipes();
+  const recipes = useRecipes();
   const mealTypes = useMealTypes();
   const daily = useDailySelection(recipes?.length);
   const [filters, setFilters] = useState<RecipeFilters>(EMPTY_RECIPE_FILTERS);

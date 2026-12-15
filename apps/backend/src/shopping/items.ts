@@ -4,11 +4,13 @@ import type { ApiErrorDetail } from '@despensa/shared';
 import type { ShoppingListItemData } from '@despensa/types';
 import { placeholders } from '../recipes/components';
 import { reserveChangeSeqs, type SqlExecutor } from '../sync/sync-state';
-import { OWNER_COLUMN } from '../sync/tables';
+import { OWNER_COLUMN, USERS_TABLE } from '../sync/tables';
 import { validationError } from '../utils/api-error';
 import {
   SHOPPING_LIST_ITEMS_TABLE,
   SHOPPING_LIST_ITEM_UID,
+  SHOPPING_LIST_MEMBER_UID,
+  SHOPPING_LIST_MEMBERS_TABLE,
   SHOPPING_LIST_UID,
   SHOPPING_LISTS_TABLE,
 } from './models';
@@ -18,6 +20,8 @@ import { storedExcluded, storedOrigin, toSource, type ItemRow } from './serializ
 export interface Mark {
   checked: boolean;
   checkedAt: Date | null;
+  /** Username of whoever made the mark. */
+  checkedBy: string | null;
 }
 
 const toDate = (value: string | Date | null | undefined): Date | null =>
@@ -26,7 +30,18 @@ const toDate = (value: string | Date | null | undefined): Date | null =>
 export const storedMark = (row: ItemRow): Mark => ({
   checked: row.checked === true,
   checkedAt: toDate(row.checkedAt),
+  checkedBy: row.checkedBy ?? null,
 });
+
+/** Username of a user, for `checkedBy`. */
+export async function usernameOf(userId: number): Promise<string | null> {
+  const result: { rows: Record<string, unknown>[] } = await strapi.db.connection.raw(
+    `SELECT username FROM ${USERS_TABLE} WHERE id = ?`,
+    [userId],
+  );
+  const username = result.rows[0]?.username;
+  return typeof username === 'string' ? username : null;
+}
 
 /**
  * Whether a mark made at `sentAt` replaces the stored one: only when it is
@@ -68,6 +83,7 @@ function sameContent(row: ItemRow, { item, mark }: ItemWrite): boolean {
     row.sortOrder === item.sortOrder &&
     stored.checked === mark.checked &&
     (stored.checkedAt?.getTime() ?? null) === (mark.checkedAt?.getTime() ?? null) &&
+    stored.checkedBy === mark.checkedBy &&
     sourcesKey(row.sources) === sourcesKey(item.sources)
   );
 }
@@ -89,9 +105,12 @@ const FOREIGN_ITEM = 'Este identificador de producto no se puede usar.';
  *   life under the same rule.
  * - A uid that exists anywhere else (another list, another user) is refused.
  * - Live products that were not sent are removed.
+ * - `checkedBy` (who made the latest mark) is kept unless the sent mark wins
+ *   and changes `checked`: then it is the caller. A new product that arrives
+ *   checked is marked by the caller.
  */
 export async function planItemChanges(
-  ownerId: number,
+  caller: { ownerId: number; username: string | null },
   listId: number | null,
   items: readonly ShoppingListItemData[],
 ): Promise<ItemChanges> {
@@ -107,6 +126,7 @@ export async function planItemChanges(
           populate: { owner: { select: ['id'] }, list: { select: ['id'] } },
         });
   const rowByUid = new Map(rows.map((row) => [row.uid, row]));
+  const { ownerId, username } = caller;
 
   const details: ApiErrorDetail[] = [];
   const changes: ItemChanges = { create: [], update: [], remove: [] };
@@ -114,7 +134,11 @@ export async function planItemChanges(
 
   items.forEach((item, index) => {
     sent.add(item.uid);
-    const sentMark: Mark = { checked: item.checked, checkedAt: toDate(item.checkedAt) };
+    const sentMark: Mark = {
+      checked: item.checked,
+      checkedAt: toDate(item.checkedAt),
+      checkedBy: item.checked ? username : null,
+    };
     const row = rowByUid.get(item.uid);
     if (!row) {
       changes.create.push({ item, mark: sentMark });
@@ -126,7 +150,12 @@ export async function planItemChanges(
     }
     const stored = storedMark(row);
     const mark =
-      sentMark.checkedAt !== null && isLaterMark(sentMark.checkedAt, stored) ? sentMark : stored;
+      sentMark.checkedAt !== null && isLaterMark(sentMark.checkedAt, stored)
+        ? {
+            ...sentMark,
+            checkedBy: sentMark.checked === stored.checked ? stored.checkedBy : username,
+          }
+        : stored;
     const write = { item, mark };
     if (row.deletedAt || !sameContent(row, write)) changes.update.push({ ...write, id: row.id });
   });
@@ -153,6 +182,7 @@ const ITEM_COLUMNS = [
   'sources',
   'checked',
   'checked_at',
+  'checked_by',
   'sort_order',
 ] as const;
 
@@ -181,6 +211,7 @@ const itemValues = ({ item, mark }: ItemWrite): unknown[] => [
   JSON.stringify(item.sources.map(toSource)),
   mark.checked,
   mark.checkedAt,
+  mark.checkedBy,
   item.sortOrder,
 ];
 
@@ -307,9 +338,12 @@ export async function deleteListOfPlan(
     const now = new Date();
     const firstSeq = await reserveChangeSeqs(trx, ownerId, itemIds.length + 1);
     await softDeleteItems(trx, itemIds, firstSeq, opId, now);
+    // The link of a shared list and its members die with it (shopping/share.ts).
+    await trx.raw(`DELETE FROM ${SHOPPING_LIST_MEMBERS_TABLE} WHERE list_id = ?`, [listId]);
     await trx.raw(
       `UPDATE ${SHOPPING_LISTS_TABLE}
-          SET deleted_at = ?, updated_at = ?, last_op_id = ?, version = version + 1, change_seq = ?
+          SET deleted_at = ?, updated_at = ?, last_op_id = ?, version = version + 1, change_seq = ?,
+              share_token = NULL, share_token_hash = NULL, shared_at = NULL
         WHERE id = ?`,
       [now, now, opId, firstSeq + itemIds.length, listId],
     );
@@ -335,6 +369,20 @@ export function assertShoppingLayout(app: Core.Strapi): void {
   const listAttributes = list.attributes as Attributes;
   expect('list owner column', listAttributes.owner?.joinColumn?.name, OWNER_COLUMN);
   expect('list plan column', listAttributes.plan?.joinColumn?.name, 'plan_id');
+  for (const [attribute, column] of [
+    ['shareToken', 'share_token'],
+    ['shareTokenHash', 'share_token_hash'],
+    ['sharedAt', 'shared_at'],
+  ] as const) {
+    expect(`list ${attribute} column`, listAttributes[attribute]?.columnName, column);
+  }
+
+  const member = app.db.metadata.get(SHOPPING_LIST_MEMBER_UID);
+  expect('member table', member.tableName, SHOPPING_LIST_MEMBERS_TABLE);
+  const memberAttributes = member.attributes as Attributes;
+  expect('member list column', memberAttributes.list?.joinColumn?.name, 'list_id');
+  expect('member user column', memberAttributes.user?.joinColumn?.name, 'user_id');
+  expect('member joinedAt column', memberAttributes.joinedAt?.columnName, 'joined_at');
 
   const item = app.db.metadata.get(SHOPPING_LIST_ITEM_UID);
   expect('item table', item.tableName, SHOPPING_LIST_ITEMS_TABLE);
@@ -360,6 +408,7 @@ export function assertShoppingLayout(app: Core.Strapi): void {
     ['sources', 'sources'],
     ['checked', 'checked'],
     ['checkedAt', 'checked_at'],
+    ['checkedBy', 'checked_by'],
     ['sortOrder', 'sort_order'],
   ] as const) {
     expect(`item ${attribute} column`, itemAttributes[attribute]?.columnName, column);

@@ -12,19 +12,11 @@ import {
   type TableName,
   type Unsubscribe,
 } from '@despensa/shared';
-import type { RecipeData, RecipeIngredient } from '@despensa/types';
+import type { Recipe, RecipeData, RecipeIngredient } from '@despensa/types';
 import { recipeDataSchema } from '@despensa/validation';
-import type {
-  LocalImageRow,
-  LocalIngredient,
-  LocalRecipe,
-  LocalSavedLink,
-  LocalUnit,
-  SavedRecipeCopy,
-} from '../local/records';
+import type { LocalImageRow, LocalIngredient, LocalRecipe, LocalUnit } from '../local/records';
 import type { CatalogRef } from './catalog-repository';
 import type { IngredientsRepository } from './ingredients-repository';
-import { joinSavedRecipes } from './saved-recipes-repository';
 import type { LocalStoreRecord, StoresRepository } from './stores-repository';
 import { SyncedRepository, type SyncedRepositoryOptions } from './synced-repository';
 import type { UnitsRepository } from './units-repository';
@@ -203,9 +195,40 @@ export class RecipesRepository extends SyncedRepository<RecipeData, RecipeConten
   }
 
   /**
+   * Stores the copy the server just made of somebody else's public recipe
+   * (POST /recipes/:uid/copies). It is already on the server, so it is kept
+   * as synced and nothing is queued. If the feed brought it first, the newer
+   * version stays.
+   */
+  async adoptCopy(recipe: Recipe): Promise<LocalRecipe> {
+    const stored = await this.store.transaction(['recipes'], async (tx) => {
+      const existing = await tx.get<LocalRecipe>('recipes', recipe.uid);
+      if (existing && existing.version >= recipe.version) return existing;
+      const row: LocalRecipe = { ...recipe, isOwner: true, isSaved: false, syncState: 'synced' };
+      await tx.put('recipes', row);
+      return row;
+    });
+    this.notifyChange();
+    return stored;
+  }
+
+  /** The user's live copy of the recipe `sourceUid` of somebody else, if any. */
+  observeCopies(onChange: (copies: ReadonlyMap<string, LocalRecipe>) => void): Unsubscribe {
+    return this.observe({ orderBy: 'updatedAt' }, (rows) => {
+      const copies = new Map<string, LocalRecipe>();
+      // Oldest first, so the first copy made is the one that stays.
+      for (const row of rows) {
+        const source = row.copiedFrom?.recipeUid;
+        if (source && !copies.has(source)) copies.set(source, row);
+      }
+      onChange(copies);
+    });
+  }
+
+  /**
    * The six recipes of the day (OFFLINE_STRATEGY §10), out of the user's own
-   * and the ones saved from other people (decision Q-08): picked at random the
-   * first time they are asked for each local day and stored, so they survive
+   * (copies of other people's recipes included): picked at random the first
+   * time they are asked for each local day and stored, so they survive
    * reloads and work offline. null while there are not more than six recipes:
    * then all of them are shown.
    */
@@ -213,16 +236,9 @@ export class RecipesRepository extends SyncedRepository<RecipeData, RecipeConten
     now: Date = new Date(),
     random: () => number = Math.random,
   ): Promise<string[] | null> {
-    const tables: TableName[] = ['recipes', 'savedRecipes', 'savedRecipeCopies', 'meta'];
+    const tables: TableName[] = ['recipes', 'meta'];
     return this.store.transaction(tables, async (tx) => {
-      const own = (await tx.query<LocalRecipe>('recipes')).map((recipe) => recipe.uid);
-      const saved = joinSavedRecipes(
-        await tx.query<LocalSavedLink>('savedRecipes'),
-        await tx.query<SavedRecipeCopy>('savedRecipeCopies'),
-      )
-        .filter((recipe) => !recipe.unavailable)
-        .map((recipe) => recipe.uid);
-      const uids = [...own, ...saved];
+      const uids = (await tx.query<LocalRecipe>('recipes')).map((recipe) => recipe.uid);
       if (uids.length <= DAILY_RECIPES_COUNT) return null;
       const stored = await tx.get<MetaRow<DailySelection>>('meta', META_KEYS.dailyRecipes);
       const { selection, changed } = resolveDailySelection(stored?.value, uids, now, random);
@@ -269,6 +285,8 @@ export class RecipesRepository extends SyncedRepository<RecipeData, RecipeConten
       owner: existing?.owner ?? { username: this.username },
       isOwner: true,
       isSaved: false,
+      // Who the recipe was copied from never changes with an edit.
+      copiedFrom: existing?.copiedFrom ?? null,
     };
   }
 

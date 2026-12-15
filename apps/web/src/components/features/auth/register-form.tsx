@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { Alert, Button, TextField } from '@/components/ui';
 import { useSessionManager } from '@/data';
 import { AccountSwitchDialog, type AccountConflict } from './account-switch-dialog';
+import { SHARED_INTRO, useReturnTarget } from '../shell/session-gate';
 import { AUTH_LINK, AuthScreen } from './auth-screen';
 import { FormErrorSummary } from './form-error-summary';
 import { useAuthForm } from './use-auth-form';
@@ -30,6 +31,7 @@ type RegisterFormValues = z.input<typeof registerFormSchema>;
 const FIELDS = ['username', 'email', 'password', 'passwordConfirmation'] as const;
 
 export function RegisterForm() {
+  const returnTarget = useReturnTarget();
   const session = useSessionManager();
   const [conflict, setConflict] = useState<AccountConflict | null>(null);
 
@@ -59,11 +61,13 @@ export function RegisterForm() {
   return (
     <AuthScreen
       title="Crea tu cuenta"
-      intro="Guarda tus recetas y arma tus planes de comida."
+      intro={
+        returnTarget.toSharedList ? SHARED_INTRO : 'Guarda tus recetas y arma tus planes de comida.'
+      }
       footer={
         <p>
           ¿Ya tienes cuenta?{' '}
-          <Link href="/login/" className={AUTH_LINK}>
+          <Link href={`/login/${returnTarget.query}`} className={AUTH_LINK}>
             Iniciar sesión
           </Link>
         </p>

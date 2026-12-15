@@ -29,7 +29,7 @@ import {
   useAnnouncer,
   useMediaQuery,
 } from '@/components/ui';
-import { useRecipeImageSources, type LibraryRecipe } from '@/data';
+import { useRecipeImageSources, type LocalRecipe } from '@/data';
 import { cardColorIndex } from '../recipes/recipe-card';
 import {
   addMealLabel,
@@ -63,7 +63,7 @@ export interface PlanGridProps {
    */
   meals: readonly PlanGridMeal[];
   /** The recipes the user can plan with: own and saved ones still available. */
-  recipes: readonly LibraryRecipe[];
+  recipes: readonly LocalRecipe[];
   /** Filters "generate another" respects. */
   filters: PlanGeneratorFilters;
   /** Today's local date, to mark the current day. */
@@ -92,7 +92,7 @@ interface SlotView {
   label: string;
   recipeUid: string | null;
   /** The recipe, when the user can still use it. */
-  recipe: LibraryRecipe | null;
+  recipe: LocalRecipe | null;
   /** Name kept by the plan for a recipe that is gone. */
   savedName: string | null;
   canShuffle: boolean;

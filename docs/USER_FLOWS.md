@@ -16,6 +16,9 @@ flowchart TB
     Recuperar -. correo .-> Restablecer --> Login
   end
 
+  Enlace["Enlace compartido<br/>/compartida/?t="] -. sin sesión .-> Login
+  Login -. regresa .-> Compartida
+
   Login --> Carga["Descarga inicial de datos"] --> Home
 
   subgraph App["Con sesión · navegación principal"]
@@ -37,6 +40,7 @@ flowchart TB
   Buscar --> RecetaPublica["/recetas/ver/?id=…&from=buscar"]
   Cuenta --> Tiendas["/cuenta/tiendas"]
   Cuenta --> Sync["/cuenta/sincronizacion<br/>pendientes y conflictos"]
+  Despensa --> Compartida["/compartida/?t=<br/>solo la lista, sin navegación"]
 ```
 
 Navegación principal, en este orden, con icono y texto: **Home, Recetas, Despensa, Buscar, Cuenta**. Barra inferior en Android y navbar superior en web (decisión D-13). El indicador de sincronización es visible en todas las pantallas con sesión.
@@ -69,7 +73,7 @@ Los campos de contraseña permiten pegar y gestores de contraseñas, y tienen bo
 - Botón "Nueva receta".
 - Filtros: nombre, tipo de comida, raciones, duración, dificultad y costo. Se aplican al instante sobre la base local.
 - **Sin filtros:** seis recetas al azar del usuario, fijas durante el día (ver OFFLINE_STRATEGY §10), y un control "Ver todas". ⚠️ (duda Q-08: si las seis incluyen recetas guardadas y cómo se llega al listado completo)
-- **Con filtros o "Ver todas":** todas las coincidencias, propias y guardadas, con una marca que distingue las guardadas.
+- **Con filtros o "Ver todas":** todas las coincidencias. Las copias de recetas de otras personas son recetas propias; su tarjeta dice "Receta de @autor".
 - Tarjeta cuadrada: foto de fondo, overlay oscuro y nombre centrado en blanco; diseño alternativo si no hay foto.
 - Vacío sin recetas: invitación a crear la primera o a explorar Buscar. Vacío por filtros: "Ninguna receta coincide" con botón para limpiar filtros.
 
@@ -80,8 +84,7 @@ Muestra información general, ingredientes (cantidad, unidad, nombre y tienda si
 | Tipo de receta | Acciones |
 |---|---|
 | Propia | Editar, Eliminar (con confirmación) |
-| Pública ajena guardada | Quitar de mis recetas guardadas (con confirmación). Muestra el nombre del propietario |
-| Guardada que ya no está disponible | Solo el aviso y "Quitar de guardadas" |
+| Copia de una receta ajena | Las mismas que una propia (es del usuario). Muestra "Receta de @autor" y, con conexión, "Ver receta original" |
 
 ### Crear y editar
 
@@ -97,7 +100,7 @@ Reglas:
 - Al guardar con errores, el foco va al primer campo inválido y hay un resumen de errores.
 - Salir con cambios sin guardar pide confirmación.
 - Guardar funciona sin conexión; la receta aparece de inmediato con la marca "pendiente de sincronizar".
-- Cambiar una receta de Pública a Privada advierte que quienes la guardaron dejarán de verla. ⚠️ (duda Q-05)
+- Cambiar una receta de Pública a Privada advierte que ya no aparecerá en Buscar; quienes guardaron una copia la conservan.
 
 ## 5. Despensa
 
@@ -120,7 +123,7 @@ Todos los planes guardados, incluidos los pasados, ordenados por fecha de inicio
 
 **Paso 2 · Generar**
 
-- Se buscan recetas entre las privadas del usuario, sus públicas y las públicas ajenas que tenga guardadas y disponibles. Nunca otras.
+- Se buscan recetas solo entre las del usuario, copias incluidas. Nunca otras.
 - Para cada espacio (día × tipo de comida) se elige al azar una receta de ese tipo de comida que cumpla los filtros.
 - Una receta no se repite dentro del plan mientras haya suficientes. Una receta con varios tipos de comida cuenta una sola vez.
 - Una receta sin duración, dificultad o costo queda fuera cuando se filtra por ese dato.
@@ -167,7 +170,15 @@ Pantalla:
 - Cada producto: casilla, cantidad, unidad y nombre. Marcar y desmarcar funciona sin conexión.
 - "Ver origen" muestra las recetas de donde sale el producto, con enlace a cada una.
 - Progreso: "8 de 23 comprados".
+- Cada producto marcado lleva una etiqueta con quién lo marcó ("@ana"; para lectores de pantalla, "marcado por ana").
 - **Descargar PDF** e **Imprimir**. El PDF incluye nombre del plan, fechas, y por tienda: casilla vacía, cantidad, unidad e ingrediente.
+
+### Compartir la lista (14 dic 2026)
+
+- **Compartir lista** (en Compras, requiere conexión) abre "Compartir lista de compras": "Crear enlace", el enlace en un campo de solo lectura, "Compartir por WhatsApp" (`https://wa.me/?text=` con el nombre del plan, las fechas y el enlace), "Copiar enlace" y, si el sistema lo ofrece, "Compartir…". El diálogo avisa que quien lo reciba necesita una cuenta de Despensa y muestra "Compartida con: @ana y @luis".
+- **`/compartida/?t=`** pide sesión: sin ella lleva a iniciar sesión o crear cuenta y regresa a la lista. Quien la abre queda como miembro. La página muestra solo la lista: nombre del plan, fechas, "Lista de {dueño}", el progreso y los productos por tienda con sus casillas y etiquetas. Sin PDF, imprimir, revisar despensa ni pestaña Plan. Se actualiza sola cada 30 segundos y al volver a la pestaña.
+- Los miembros solo marcan y desmarcan; no cambian cantidades ni productos. Despensa muestra **Compartidas contigo** con las listas compartidas con el usuario (requiere conexión).
+- **Dejar de compartir** (con confirmación) anula el enlace y saca a todos los miembros: el enlace muestra "Este enlace ya no está disponible". Compartir de nuevo crea un enlace nuevo.
 
 ## 7. Buscar
 
@@ -176,8 +187,8 @@ Pantalla:
 - Sin filtros: selección al azar que cambia como máximo una vez al día. Con filtros o texto: resultados actuales.
 - 18 recetas por página, con "Cargar más".
 - Tarjetas cuadradas como en Recetas.
-- Detalle: información general, ingredientes, preparación, imagen y propietario. Botón **Guardar receta** (o "Quitar de guardadas" si ya lo está). Las recetas propias que aparezcan se indican como tales y abren su detalle normal.
-- Una receta guardada queda disponible sin conexión y entra en los planes nuevos.
+- Detalle: información general, ingredientes, preparación, imagen y propietario. Botón **Guardar receta** (requiere conexión): crea una copia editable en Recetas, sin los valores de "Dónde comprar" y con la referencia al autor; luego aparece "Ver mi copia" y la tarjeta dice "Guardada". Las recetas propias que aparezcan se indican como tales y abren su detalle normal.
+- La copia es independiente: queda disponible sin conexión, entra en los planes nuevos y no cambia si el autor edita, hace privada o elimina la original. Las recetas guardadas antes del 14 dic 2026 se convirtieron en copias.
 - No hay ninguna acción de edición sobre recetas ajenas.
 
 ## 8. Cuenta

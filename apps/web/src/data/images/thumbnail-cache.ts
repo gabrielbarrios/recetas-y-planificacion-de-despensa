@@ -4,7 +4,7 @@ import type {
   OutboxOperation,
   TableName,
 } from '@despensa/shared';
-import type { LocalImageRow, LocalRecipe, LocalSavedLink, SavedRecipeCopy } from '../local/records';
+import type { LocalImageRow, LocalRecipe } from '../local/records';
 import { resolveMediaUrl } from '../media';
 import { localClock } from '../repositories/synced-repository';
 
@@ -35,7 +35,7 @@ export interface ThumbnailRefreshResult {
 /** 60 MB: about 1500 thumbnails of 480 px. */
 export const DEFAULT_IMAGE_CACHE_BYTES = 60 * 1024 * 1024;
 
-const TABLES: TableName[] = ['recipes', 'savedRecipes', 'savedRecipeCopies', 'images', 'outbox'];
+const TABLES: TableName[] = ['recipes', 'images', 'outbox'];
 
 interface Wanted {
   /** `image.url` of the recipe: what tells a current copy from a stale one. */
@@ -58,14 +58,14 @@ const oldestFirst = (a: LocalImageRow, b: LocalImageRow): number =>
 
 /**
  * Pictures of recipes kept on the device so they show offline
- * (OFFLINE_STRATEGY §2): the reduced copy (`thumbnailUrl`) of every own recipe
- * and of every saved recipe still available. They live in the `images` table
+ * (OFFLINE_STRATEGY §2): the reduced copy (`thumbnailUrl`) of every recipe
+ * of the user, copies of other people's recipes included. They live in the `images` table
  * as `cached` rows, next to the pictures waiting to be uploaded, so web and
  * Android share one mechanism and signing out removes them with the database.
  *
  * Clean-up policy, applied on every refresh:
- * 1. A copy is removed when its recipe is gone (deleted, taken out of the
- *    saved ones, no longer available) or shows another picture now.
+ * 1. A copy is removed when its recipe is gone (deleted, or a saved recipe
+ *    of the old model) or shows another picture now.
  * 2. A picture left behind by an upload that no longer exists is removed.
  * 3. Over `maxBytes`, the oldest copies go first: downloaded thumbnails
  *    before the pictures uploaded from this device. Nothing is downloaded
@@ -178,12 +178,6 @@ export class ThumbnailCache {
       });
     };
     for (const recipe of await tx.query<LocalRecipe>('recipes')) add(recipe);
-    const saved = new Set(
-      (await tx.query<LocalSavedLink>('savedRecipes')).map((link) => link.recipeUid),
-    );
-    for (const copy of await tx.query<SavedRecipeCopy>('savedRecipeCopies')) {
-      if (saved.has(copy.uid) && copy.unavailable !== true) add(copy);
-    }
     return wanted;
   }
 

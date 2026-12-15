@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastRegion } from '@/components/ui';
 import type * as HooksModule from '@/data/hooks/index';
 import { errorResponse } from '@/test/fake-server';
+import { NetworkError } from '@/data';
 import { draft, type TestWorkspace } from '@/test/harness';
 import { createUiState, openUiWorkspace, workspaceOf } from '@/test/ui-workspace';
-import { SavedRecipesNotices } from '../shell/saved-recipes-notices';
 import { RecipeDetailScreen } from './recipe-detail-screen';
 import { RecipesScreen } from './recipes-screen';
 
@@ -44,7 +44,6 @@ vi.mock('next/link', () => ({
 vi.mock('../shell/connected-sync-indicator', () => ({ ConnectedSyncIndicator: () => null }));
 
 const OFFLINE = { connected: false, serverReachable: false };
-const QUESTION = '¿Quitar «Mole de olla» de tus guardadas?';
 
 function renderDetail(uid: string, from?: 'buscar') {
   ui().search = new URLSearchParams(from ? { id: uid, from } : { id: uid });
@@ -89,93 +88,101 @@ describe('detail of a recipe of somebody else', { timeout: 20_000 }, () => {
     expect(screen.getByRole('link', { name: 'Buscar' })).toHaveAttribute('href', '/buscar/');
   });
 
-  it('"Guardar receta" saves on the device and queues it; focus stays on the button', async () => {
+  it('"Guardar receta" asks the server for a copy, stores it as the user own and leads to it', async () => {
     const user = userEvent.setup();
     renderDetail(mole.uid, 'buscar');
 
     const button = await screen.findByRole('button', { name: 'Guardar receta' });
+    expect(screen.getByText(/No incluye dónde comprar cada ingrediente\./)).toBeInTheDocument();
     button.focus();
     await user.keyboard('{Enter}');
 
-    expect(await screen.findByText('Guardada en tus recetas')).toBeInTheDocument();
-    const swapped = await screen.findByRole('button', { name: 'Quitar de guardadas' });
-    expect(swapped).toHaveFocus();
+    expect(await screen.findByText('Guardaste una copia en tus recetas')).toBeInTheDocument();
+    const link = await screen.findByRole('link', { name: 'Ver mi copia' });
+    await waitFor(() => expect(link).toHaveFocus());
+    expect(screen.queryByRole('button', { name: 'Guardar receta' })).not.toBeInTheDocument();
     expect(screen.getByText('Guardada')).toBeInTheDocument();
-    expect(screen.getByText('Pendiente de sincronizar')).toBeInTheDocument();
-    expect((await ws.savedRecipes.listSaved()).map((item) => item.name)).toEqual(['Mole de olla']);
-    expect(await ws.outbox()).toMatchObject([
-      { entity: 'saved-recipe', type: 'upsert', payload: { recipeUid: mole.uid } },
-    ]);
-    // The screen itself sent nothing: the sync engine will.
-    expect(ws.server.callsTo('PUT', '/saved-recipes/')).toEqual([]);
-  });
 
-  it('"Quitar de guardadas" asks first, then takes it out and offers to save it again', async () => {
-    const user = userEvent.setup();
-    await ws.savedRecipes.save(mole);
-    await ws.engine.runCycle();
-    renderDetail(mole.uid);
-
-    await user.click(await screen.findByRole('button', { name: 'Quitar de guardadas' }));
-    const dialog = await screen.findByRole('alertdialog', { name: QUESTION });
-    expect(within(dialog).getByRole('button', { name: 'Cancelar' })).toHaveFocus();
-    expect(dialog).toHaveTextContent('La receta original no se elimina.');
-    await user.click(within(dialog).getByRole('button', { name: 'Quitar de guardadas' }));
-
-    expect(await screen.findByText('Quitada de tus guardadas')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Guardar receta' })).toBeInTheDocument();
-    expect(await ws.savedRecipes.listSaved()).toEqual([]);
-    expect(await ws.outbox()).toMatchObject([{ entity: 'saved-recipe', type: 'delete' }]);
-    // Online the recipe is still readable, so the screen stays.
-    expect(ui().router.replace).not.toHaveBeenCalled();
-  });
-
-  it('cancelling the question changes nothing', async () => {
-    const user = userEvent.setup();
-    await ws.savedRecipes.save(mole);
-    renderDetail(mole.uid);
-
-    await user.click(await screen.findByRole('button', { name: 'Quitar de guardadas' }));
-    const dialog = await screen.findByRole('alertdialog', { name: QUESTION });
-    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole('alertdialog', { name: QUESTION })).not.toBeInTheDocument(),
-    );
-    expect(await ws.savedRecipes.listSaved()).toHaveLength(1);
-  });
-
-  it('offline: a saved recipe opens from its copy, with nothing asked', async () => {
-    await ws.savedRecipes.save(mole);
-    ui().network = OFFLINE;
-    renderDetail(mole.uid);
-
-    expect(await screen.findByRole('heading', { level: 1, name: 'Mole de olla' })).toBeVisible();
-    expect(screen.getByText('Agrega las verduras.')).toBeInTheDocument();
-    expect(screen.getByText('De lucia')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Quitar de guardadas' })).toBeInTheDocument();
-    expect(ws.server.callsTo('GET', '/recipes/')).toEqual([]);
-    expect(screen.getByRole('link', { name: 'Recetas' })).toHaveAttribute('href', '/recetas/');
-  });
-
-  it('offline: taking it out goes back to the list', async () => {
-    const user = userEvent.setup();
-    await ws.savedRecipes.save(mole);
-    ui().network = OFFLINE;
-    renderDetail(mole.uid);
-
-    await user.click(await screen.findByRole('button', { name: 'Quitar de guardadas' }));
-    const dialog = await screen.findByRole('alertdialog', { name: QUESTION });
-    await user.click(within(dialog).getByRole('button', { name: 'Quitar de guardadas' }));
-
-    await waitFor(() => expect(ui().router.replace).toHaveBeenCalledWith('/recetas/'));
-    expect(await ws.savedRecipes.listSaved()).toEqual([]);
-    // Nothing was sent, so nothing is queued: the save was cancelled.
+    const [call] = ws.server.callsTo('POST', `/recipes/${mole.uid}/copies`);
+    expect(call?.headers.get('Idempotency-Key')).toBeTruthy();
+    const copyUid = (call?.body as { data: { uid: string } }).data.uid;
+    expect(link).toHaveAttribute('href', `/recetas/ver/?id=${copyUid}`);
+    expect(await ws.recipes.get(copyUid)).toMatchObject({
+      name: 'Mole de olla',
+      visibility: 'private',
+      isOwner: true,
+      syncState: 'synced',
+      copiedFrom: { recipeUid: mole.uid, authorName: 'lucia' },
+    });
+    // Already on the server: nothing is queued.
     expect(await ws.outbox()).toEqual([]);
-    expect(screen.queryByText('Esta receta no está en este dispositivo')).not.toBeInTheDocument();
   });
 
-  it('offline and not saved: says a connection is needed', async () => {
+  it('a save that got no answer is repeated with the same uid and key: one copy', async () => {
+    const user = userEvent.setup();
+    let first = true;
+    ws.server.intercept((call, proceed) => {
+      if (call.method === 'POST' && first) {
+        first = false;
+        // The server made the copy but the answer was lost.
+        proceed();
+        throw new NetworkError('unreachable');
+      }
+      return proceed();
+    });
+    renderDetail(mole.uid);
+
+    await user.click(await screen.findByRole('button', { name: 'Guardar receta' }));
+    expect(
+      await screen.findByText(/No pudimos guardar la receta: revisa tu conexión/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Guardar receta' }));
+
+    expect(await screen.findByRole('link', { name: 'Ver mi copia' })).toBeInTheDocument();
+    const calls = ws.server.callsTo('POST', `/recipes/${mole.uid}/copies`);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.headers.get('Idempotency-Key')).toBe(calls[0]?.headers.get('Idempotency-Key'));
+    expect(calls[1]?.body).toEqual(calls[0]?.body);
+    expect((await ws.recipes.list()).filter((recipe) => recipe.copiedFrom)).toHaveLength(1);
+  });
+
+  it('a recipe that stopped being public while open: saving explains it', async () => {
+    const user = userEvent.setup();
+    renderDetail(mole.uid);
+    const button = await screen.findByRole('button', { name: 'Guardar receta' });
+    ws.server.hideForeign(mole.uid);
+
+    await user.click(button);
+
+    expect(
+      await screen.findByText(/Esta receta ya no está disponible: puede que su autor/),
+    ).toBeInTheDocument();
+    expect(await ws.recipes.list()).toEqual([]);
+  });
+
+  it('with a copy already made: no saving again, "Ver mi copia" instead', async () => {
+    const copy = await ws.recipeCopies.save(mole);
+    renderDetail(mole.uid, 'buscar');
+
+    expect(await screen.findByRole('link', { name: 'Ver mi copia' })).toHaveAttribute(
+      'href',
+      `/recetas/ver/?id=${copy.uid}`,
+    );
+    expect(screen.getByText('Guardada')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Guardar receta' })).not.toBeInTheDocument();
+  });
+
+  it('a copy made on another device and not synced here: says so, does not offer another', async () => {
+    await ws.publicRecipes.copy(mole.uid, crypto.randomUUID(), crypto.randomUUID());
+    renderDetail(mole.uid);
+
+    expect(
+      await screen.findByText(/Ya guardaste una copia desde otro dispositivo\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Guardar receta' })).not.toBeInTheDocument();
+  });
+
+  it('offline: says a connection is needed, nothing to save', async () => {
     ui().network = OFFLINE;
     renderDetail(mole.uid, 'buscar');
 
@@ -184,18 +191,18 @@ describe('detail of a recipe of somebody else', { timeout: 20_000 }, () => {
       'href',
       '/recetas/',
     );
+    expect(screen.queryByRole('button', { name: 'Guardar receta' })).not.toBeInTheDocument();
+    expect(ws.server.callsTo('GET', '/recipes/')).toEqual([]);
   });
 
-  it('a saved recipe is refreshed with what the server has now', async () => {
-    await ws.savedRecipes.save(mole);
-    ws.server.updateForeign(mole.uid, { name: 'Mole de olla con elote' });
+  it('offline with a copy: leads to the copy', async () => {
+    const copy = await ws.recipeCopies.save(mole);
+    ui().network = OFFLINE;
     renderDetail(mole.uid);
 
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Mole de olla con elote' }),
-    ).toBeVisible();
-    await waitFor(async () =>
-      expect((await ws.savedRecipes.listSaved())[0]?.name).toBe('Mole de olla con elote'),
+    expect(await screen.findByRole('link', { name: 'Ver mi copia' })).toHaveAttribute(
+      'href',
+      `/recetas/ver/?id=${copy.uid}`,
     );
   });
 
@@ -214,41 +221,17 @@ describe('detail of a recipe of somebody else', { timeout: 20_000 }, () => {
     expect(screen.queryByRole('button', { name: 'Guardar receta' })).not.toBeInTheDocument();
   });
 
-  it('a saved one that stopped being public: the notice and "Quitar de guardadas"', async () => {
-    const user = userEvent.setup();
-    await ws.savedRecipes.save(mole);
-    await ws.engine.runCycle();
+  it('the original gone: the copy stays and the notice leads to it', async () => {
+    const copy = await ws.recipeCopies.save(mole);
     ws.server.hideForeign(mole.uid);
     renderDetail(mole.uid);
 
     expect(await screen.findByText('Esta receta ya no está disponible')).toBeInTheDocument();
-    expect(screen.getByText(/«Mole de olla» ya no se puede ver\./)).toBeInTheDocument();
-    expect(screen.queryByText('Cuece la carne.')).not.toBeInTheDocument();
-    // Its content leaves the device as soon as the server says so.
-    await waitFor(async () =>
-      expect((await ws.savedRecipes.listSaved())[0]).toMatchObject({
-        unavailable: true,
-        steps: [],
-      }),
+    expect(screen.getByText(/Tu copia sigue en tus recetas\./)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ver mi copia' })).toHaveAttribute(
+      'href',
+      `/recetas/ver/?id=${copy.uid}`,
     );
-
-    await user.click(screen.getByRole('button', { name: 'Quitar de guardadas' }));
-
-    await waitFor(() => expect(ui().router.replace).toHaveBeenCalledWith('/recetas/'));
-    expect(await ws.savedRecipes.listSaved()).toEqual([]);
-    expect(await ws.outbox()).toMatchObject([{ entity: 'saved-recipe', type: 'delete' }]);
-  });
-
-  it('offline, a recipe already known to be unavailable shows the notice, not old content', async () => {
-    await ws.savedRecipes.save(mole);
-    await ws.engine.runCycle();
-    ws.server.hideForeign(mole.uid);
-    await ws.refreshSaved();
-    ui().network = OFFLINE;
-    renderDetail(mole.uid);
-
-    expect(await screen.findByText('Esta receta ya no está disponible')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Quitar de guardadas' })).toBeInTheDocument();
   });
 
   it('when the server fails: explains it and retries on request', async () => {
@@ -277,7 +260,62 @@ describe('detail of a recipe of somebody else', { timeout: 20_000 }, () => {
   });
 });
 
-describe('Recetas with saved recipes', { timeout: 20_000 }, () => {
+describe('a copy of somebody else recipe', { timeout: 20_000 }, () => {
+  let ws: TestWorkspace;
+
+  beforeEach(async () => {
+    state.current = createUiState();
+    ws = await openUiWorkspace(ui());
+  });
+
+  afterEach(async () => {
+    await ws.store.destroy();
+  });
+
+  it('opens as one of the user own: author reference, link to the original, editable', async () => {
+    const mole = ws.server.publishForeign({ name: 'Mole de olla', owner: { username: 'lucia' } });
+    const copy = await ws.recipeCopies.save(mole);
+    renderDetail(copy.uid);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Mole de olla' })).toBeVisible();
+    expect(screen.getByText('Receta de @lucia')).toBeInTheDocument();
+    expect(screen.getByText('Privada')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ver receta original' })).toHaveAttribute(
+      'href',
+      `/recetas/ver/?id=${mole.uid}`,
+    );
+    expect(screen.getByRole('link', { name: 'Editar' })).toHaveAttribute(
+      'href',
+      `/recetas/editar/?id=${copy.uid}`,
+    );
+    expect(screen.getByRole('button', { name: 'Eliminar' })).toBeInTheDocument();
+  });
+
+  it('offline: the reference stays, the link to the original does not', async () => {
+    const copy = await ws.recipeCopies.save(ws.server.publishForeign({ name: 'Tinga' }));
+    ui().network = OFFLINE;
+    renderDetail(copy.uid);
+
+    expect(await screen.findByText('Receta de @lucia')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Ver receta original' })).not.toBeInTheDocument();
+  });
+
+  it('editing the copy keeps who it came from', async () => {
+    const copy = await ws.recipeCopies.save(ws.server.publishForeign({ name: 'Tinga' }));
+    await ws.catalog.seed();
+    await ws.recipes.save(draft({ name: 'Tinga de la casa' }), { uid: copy.uid });
+    await ws.engine.runCycle();
+
+    expect(await ws.recipes.get(copy.uid)).toMatchObject({
+      name: 'Tinga de la casa',
+      copiedFrom: { authorName: 'lucia' },
+      syncState: 'synced',
+    });
+    expect(ws.server.records.get(copy.uid)?.data.copiedFrom).toMatchObject({ authorName: 'lucia' });
+  });
+});
+
+describe('Recetas with copies', { timeout: 20_000 }, () => {
   let ws: TestWorkspace;
 
   const cardNames = () =>
@@ -299,29 +337,20 @@ describe('Recetas with saved recipes', { timeout: 20_000 }, () => {
     await ws.store.destroy();
   });
 
-  it('lists own and saved recipes together, the saved ones marked in words', async () => {
-    const saved = ws.server.publishForeign({ name: 'Mole de olla' });
+  it('lists copies with the user own recipes, saying whose they were', async () => {
     await ws.recipes.save(draft({ name: 'Guacamole' }));
     await ws.engine.runCycle();
-    await ws.savedRecipes.save(saved);
-    await ws.engine.runCycle();
+    const copy = await ws.recipeCopies.save(ws.server.publishForeign({ name: 'Mole de olla' }));
     render(<RecipesScreen />);
 
     await waitFor(() =>
-      expect(cardNames().sort()).toEqual(['Guacamole', 'Mole de olla, guardada de otra persona']),
+      expect(cardNames().sort()).toEqual(['Guacamole', 'Mole de olla, Receta de @lucia']),
     );
-    const card = screen.getByRole('link', { name: 'Mole de olla, guardada de otra persona' });
-    expect(card).toHaveAttribute('href', `/recetas/ver/?id=${saved.uid}`);
-    expect(card.querySelector('[title="Guardada de otra persona"]')).not.toBeNull();
+    expect(screen.getByRole('link', { name: 'Mole de olla, Receta de @lucia' })).toHaveAttribute(
+      'href',
+      `/recetas/ver/?id=${copy.uid}`,
+    );
     expect(screen.getByText('2 recetas')).toBeInTheDocument();
-  });
-
-  it('with only saved recipes the section is not empty', async () => {
-    await ws.savedRecipes.save(ws.server.publishForeign({ name: 'Mole de olla' }));
-    render(<RecipesScreen />);
-
-    await waitFor(() => expect(cardNames()).toHaveLength(1));
-    expect(screen.queryByText('Tu recetario está vacío')).not.toBeInTheDocument();
   });
 
   it('with nothing at all: offers to create one or to look for recipes of others', async () => {
@@ -331,70 +360,6 @@ describe('Recetas with saved recipes', { timeout: 20_000 }, () => {
     expect(screen.getByRole('link', { name: 'Buscar recetas' })).toHaveAttribute(
       'href',
       '/buscar/',
-    );
-  });
-
-  it('filters apply to saved recipes too', async () => {
-    const user = userEvent.setup();
-    await ws.recipes.save(draft({ name: 'Guacamole' }));
-    await ws.savedRecipes.save(ws.server.publishForeign({ name: 'Mole de olla' }));
-    await ws.savedRecipes.save(ws.server.publishForeign({ name: 'Tinga' }));
-    render(<RecipesScreen />);
-    await waitFor(() => expect(cardNames()).toHaveLength(3));
-
-    await user.type(screen.getByLabelText(/Buscar por nombre/), 'tinga');
-
-    await waitFor(() =>
-      expect(cardNames()).toEqual(['Tinga, guardada de otra persona, pendiente de sincronizar']),
-    );
-  });
-
-  it('the six of the day mix own and saved recipes', async () => {
-    for (let index = 1; index <= 2; index += 1) {
-      await ws.recipes.save(draft({ name: `Propia ${index}` }));
-    }
-    for (let index = 1; index <= 8; index += 1) {
-      await ws.savedRecipes.save(ws.server.publishForeign({ name: `Ajena ${index}` }));
-    }
-    render(<RecipesScreen />);
-
-    expect(await screen.findByRole('heading', { name: 'Para hoy' })).toBeInTheDocument();
-    await waitFor(() => expect(cardNames()).toHaveLength(6));
-    // Ten candidates and only two are the user's: at least four are saved ones.
-    expect(
-      cardNames().filter((name) => name?.includes('guardada de otra persona')).length,
-    ).toBeGreaterThanOrEqual(4);
-    expect(screen.getByText('6 de 10 recetas')).toBeInTheDocument();
-  });
-
-  it('a saved recipe that stopped being available is marked in words and the user is told', async () => {
-    const mole = ws.server.publishForeign({ name: 'Mole de olla' });
-    await ws.savedRecipes.save(mole);
-    await ws.engine.runCycle();
-    render(
-      <>
-        <RecipesScreen />
-        <SavedRecipesNotices />
-        <ToastRegion />
-      </>,
-    );
-    await waitFor(() => expect(cardNames()).toHaveLength(1));
-
-    ws.server.hideForeign(mole.uid);
-    await ws.refreshSaved();
-
-    expect(
-      await screen.findByText(
-        '«Mole de olla» ya no está disponible. Su autor la eliminó o la hizo privada.',
-      ),
-    ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(cardNames()).toEqual(['Mole de olla, guardada de otra persona, ya no disponible']),
-    );
-    expect(screen.getByText('No disponible')).toBeInTheDocument();
-    // Told once: the notice does not come back on the next visit.
-    await waitFor(async () =>
-      expect(await ws.store.get('meta', 'savedRecipes.unavailable')).toBeUndefined(),
     );
   });
 });

@@ -109,6 +109,10 @@
     "checkedAt": {
       "type": "datetime"
     },
+    "checkedBy": {
+      "type": "string",
+      "maxLength": 255
+    },
     "sortOrder": {
       "type": "integer",
       "required": true,

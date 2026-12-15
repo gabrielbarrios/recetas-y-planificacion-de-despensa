@@ -170,6 +170,19 @@ Pedidas por el usuario después de probar la app desplegada. Contrato de la list
 - [x] **M.4** FE · Excluidos y productos agregados en compras, progreso, PDF e impresión; regeneración que los conserva
 - [x] **M.5** QA · E2E de los flujos nuevos y su accesibilidad
 
+## Mejoras solicitadas · 14 dic 2026
+
+Contrato (`copiedFrom` en recetas, `share` en listas, esquemas de lista compartida) hecho por ORQ. Decisiones: el enlace compartido pide cuenta (la primera visita hace miembro a quien lo abre), es revocable y quitar el enlace saca a todos los miembros; cada marca muestra quién la hizo con una etiqueta; las guardadas existentes se convierten en copias.
+
+- [x] **N.1** BE · `POST /recipes/:sourceUid/copies`: copia propia sin tiendas, con imagen duplicada, catálogo personalizado del autor resuelto y `copiedFrom`
+- [x] **N.2** BE · Migración de guardadas a copias, planes reapuntados; compatibilidad de `/saved-recipes`
+- [x] **N.3** BE · Compartir y revocar lista; miembros; `GET`/`PATCH` de `/shared-lists/:token` con sesión, `GET /shared-lists` y `checkedBy` en cada marca
+- [x] **N.4** FE · Guardar como copia, referencia al autor, retiro de "guardadas" en el cliente
+- [x] **N.5** FE · "Compartir lista" (WhatsApp, copiar enlace, dejar de compartir), página `/compartida/` con inicio de sesión, "Compartidas contigo" y etiqueta de quién marcó
+- [x] **N.6** QA · E2E de los flujos nuevos, privacidad del enlace y accesibilidad
+
+Cierre 14 dic: unit 1033, API 734/734, E2E 150/152 en la corrida completa; las dos fallas (`shared-list-a11y` por tiempo, ya con `test.slow()`, y `navigation.spec:77` en móvil por carga de la máquina, load ~400) pasaron 48/48 con `--repeat-each=3`. Riesgo de despliegue: el primer arranque en Railway convierte las guardadas en copias y duplica imágenes (necesita uploads persistentes); se puede pausar con `SAVED_RECIPES_MIGRATION_ENABLED=false`.
+
 ## Fase 7 · Android
 
 - [ ] **7.1** Usuario · Instalar JDK, Android Studio y SDK; definir identificador de la app (Q-12) y Firebase (Q-09)

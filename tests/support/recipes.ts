@@ -149,6 +149,7 @@ export async function createRecipe(
 }
 
 export const RECIPE_KEYS = [
+  'copiedFrom',
   'cost',
   'deletedAt',
   'difficulty',

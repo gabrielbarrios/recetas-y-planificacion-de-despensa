@@ -6,7 +6,6 @@ import { BottomNav, TopNavbar, buttonStyles, plural, type NavItem } from '@/comp
 import { useSyncStatus } from '@/data';
 import { ConnectedSyncIndicator } from './connected-sync-indicator';
 import { NAV_ITEMS } from './nav-items';
-import { SavedRecipesNotices } from './saved-recipes-notices';
 import { SyncAnnouncer } from './sync-announcer';
 import { useFocusHeadingOnNavigation } from './use-focus-heading';
 
@@ -63,7 +62,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
       <BottomNav items={items} pathname={pathname} className="md:hidden" />
       <SyncAnnouncer />
-      <SavedRecipesNotices />
     </>
   );
 }

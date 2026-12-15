@@ -8,12 +8,21 @@ import { createRecipe } from './recipes';
 // Shopping lists (API_SPECIFICATION §7)
 // ---------------------------------------------------------------------------
 
-export const LIST_KEYS = ['deletedAt', 'generatedAt', 'planUid', 'uid', 'updatedAt', 'version'];
+export const LIST_KEYS = [
+  'deletedAt',
+  'generatedAt',
+  'planUid',
+  'share',
+  'uid',
+  'updatedAt',
+  'version',
+];
 export const LIST_WITH_ITEMS_KEYS = [...LIST_KEYS, 'items'].sort();
 
 export const ITEM_KEYS = [
   'checked',
   'checkedAt',
+  'checkedBy',
   'deletedAt',
   'excluded',
   'ingredientName',

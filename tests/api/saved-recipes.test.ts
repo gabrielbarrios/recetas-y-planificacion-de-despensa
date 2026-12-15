@@ -1,19 +1,29 @@
 /**
- * Saved recipes (API_SPECIFICATION §6, TASKS 3.9): what a user may save, what
- * `check` hands out, and what happens when the owner takes the recipe back
- * (decision Q-05). The privacy cases are the point of this file.
+ * Saved recipes (API_SPECIFICATION §6, TASKS 3.9). Since 14 Dec 2026 saving a
+ * recipe makes a copy (POST /recipes/:uid/copies, tests in recipe-copies.test.ts)
+ * and the links are a legacy kept for clients older than copies: the routes
+ * below still answer as before, so such a client keeps working during the
+ * deploy, and every start of the backend converts the live links into copies.
+ * The tests of the routes are unchanged on purpose (that compatibility is what
+ * they prove); the last block proves the conversion. The privacy cases are the
+ * point of this file.
  */
-import type { Recipe, SavedRecipe } from '@despensa/types';
+import type { Plan, Recipe, SavedRecipe, ShoppingListItem } from '@despensa/types';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   allChanges,
+  call,
   createStore,
+  lastSeq,
   createUser,
   detailPaths,
   expectError,
   type TestUser,
 } from '../support/api';
 import { uuid } from '../support/ids';
+import { startBackendOnce } from '../support/migrations';
+import { createPlan, meal } from '../support/plans';
+import { createList, feedByUid, itemData, PLAN_DAY } from '../support/shopping';
 import {
   SAVED_KEYS,
   checkSaved,
@@ -24,14 +34,17 @@ import {
 } from '../support/public-recipes';
 import {
   changesOf,
+  createIngredient,
   createRecipe,
   deleteResource,
+  fixture,
   getRecipe,
   globalIngredient,
   globalUnit,
   line,
   putRecipe,
   recipeData,
+  uploadImage,
 } from '../support/recipes';
 
 let owner: TestUser;
@@ -284,4 +297,105 @@ describe('the owner takes the recipe back (Q-05)', () => {
     const check = await checkSaved(user.jwt, [{ recipeUid: recipe.uid, version: recipe.version }]);
     expect(check.body.data).toEqual({ updated: [], unavailable: [recipe.uid] });
   });
+});
+
+describe('every start converts the live links into copies', () => {
+  it('copies what is still public, repoints plans and lists, and removes every link', async () => {
+    const user = await createUser('SavMigrate');
+    const custom = await createIngredient(owner.jwt, `Epazote criollo ${uuid().slice(0, 6)}`);
+    const kept = await publish({
+      name: 'Tamales para convertir',
+      ingredients: [
+        line(custom.uid, '2', 2, 1, globalUnit('Pieza').uid),
+        line(globalIngredient('Sal').uid, '1', 1, 1, globalUnit('Pieza').uid),
+      ],
+    });
+    const withImage = await uploadImage(owner.jwt, kept.uid, {
+      content: fixture('photo.jpg'),
+      type: 'image/jpeg',
+    });
+    expect(withImage.status).toBe(200);
+    const hidden = await publish({ name: 'Se vuelve privada' });
+    const gone = await publish({ name: 'Se elimina' });
+    const links = [
+      await saveRecipe(user.jwt, kept.uid),
+      await saveRecipe(user.jwt, hidden.uid),
+      await saveRecipe(user.jwt, gone.uid),
+    ];
+    const plan = await createPlan(user.jwt, { meals: [meal(PLAN_DAY, 'comida', kept.uid)] });
+    const list = await createList(user.jwt, plan.uid, [
+      itemData({ uid: kept.uid, name: kept.name }),
+    ]);
+    await setVisibility(hidden, 'private');
+    expect((await deleteResource('recipes', owner.jwt, gone.uid, gone.version)).status).toBe(204);
+
+    // A deploy: the backend starts, converts, and its second run finds nothing left.
+    const second = await startBackendOnce();
+    expect(second).toMatchObject({ skipped: false, copied: 0, removed: 0, failed: 0, done: true });
+
+    const feed = await feedByUid(user.jwt);
+    for (const link of links) {
+      expect(feed.get(link.uid)).toMatchObject({ entity: 'saved-recipe', record: null });
+      expect(feed.get(link.uid)?.deletedAt).not.toBeNull();
+    }
+    const copies = [...feed.values()]
+      .filter((change) => change.entity === 'recipe')
+      .map((change) => change.record as unknown as Recipe);
+    expect(copies).toHaveLength(1);
+    const copy = copies[0]!;
+    expect(copy).toMatchObject({
+      name: 'Tamales para convertir',
+      visibility: 'private',
+      isOwner: true,
+      copiedFrom: { recipeUid: kept.uid, authorName: owner.username },
+    });
+    expect(copy.uid).not.toBe(kept.uid);
+    expect(copy.image?.url).toBeTruthy();
+    expect(copy.image?.url).not.toBe(withImage.body.data.image?.url);
+    // The author's custom ingredient became one of the user's.
+    expect(copy.ingredients[0]?.ingredientUid).not.toBe(custom.uid);
+    expect(feed.get(copy.ingredients[0]!.ingredientUid)?.entity).toBe('ingredient');
+
+    const planNow = feed.get(plan.uid)?.record as unknown as Plan;
+    expect(planNow.version).toBe(plan.version + 1);
+    expect(planNow.meals).toEqual([
+      { date: PLAN_DAY, mealType: 'comida', recipeUid: copy.uid, recipeName: kept.name },
+    ]);
+    const item = feed.get(list.items[0]!.uid)?.record as unknown as ShoppingListItem;
+    expect(item.version).toBe(list.items[0]!.version + 1);
+    expect(item.sources.map((source) => source.recipeUid)).toEqual([copy.uid]);
+
+    expect((await getRecipe(user.jwt, kept.uid)).body.data.isSaved).toBe(true);
+    // Nothing of the recipes that stopped being available was copied.
+    expect(JSON.stringify([...feed.values()])).not.toContain('Se vuelve privada');
+
+    // Another start changes nothing more.
+    const seq = await lastSeq(user.jwt);
+    const again = await startBackendOnce();
+    expect(again).toMatchObject({ copied: 0, reused: 0, removed: 0, failed: 0 });
+    expect(await lastSeq(user.jwt)).toBe(seq);
+  }, 180_000);
+
+  it('a link to a recipe the user already copied reuses that copy', async () => {
+    const user = await createUser('SavReuse');
+    const recipe = await publish({ name: 'Ya copiada' });
+    const link = await saveRecipe(user.jwt, recipe.uid);
+    const made = await call<{ data: Recipe }>('POST', `/recipes/${recipe.uid}/copies`, {
+      token: user.jwt,
+      opId: uuid(),
+      body: { data: { uid: uuid() } },
+    });
+    expect(made.status).toBe(201);
+    const plan = await createPlan(user.jwt, {
+      meals: [meal(PLAN_DAY, 'comida', made.body.data.uid)],
+    });
+
+    await startBackendOnce();
+
+    const feed = await feedByUid(user.jwt);
+    expect(feed.get(link.uid)?.record).toBeNull();
+    const copies = changesOf<Recipe>([...feed.values()], 'recipe');
+    expect(copies.map((change) => change.uid)).toEqual([made.body.data.uid]);
+    expect((feed.get(plan.uid)?.record as unknown as Plan).version).toBe(plan.version);
+  }, 180_000);
 });

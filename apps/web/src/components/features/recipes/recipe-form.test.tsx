@@ -364,7 +364,7 @@ describe('RecipeForm', { timeout: 30_000 }, () => {
       expect(await outbox()).toMatchObject([{ entity: 'recipe', type: 'upsert', baseVersion: 1 }]);
     });
 
-    it('warns that making a public recipe private hides it from those who saved it', async () => {
+    it('warns that making a public recipe private takes it out of Buscar', async () => {
       const user = userEvent.setup();
       const stored = await ws.recipes.save(draft({ visibility: 'public' }));
       renderForm(stored);
@@ -374,11 +374,11 @@ describe('RecipeForm', { timeout: 30_000 }, () => {
 
       expect(screen.getByText('Dejará de ser pública')).toBeInTheDocument();
       expect(
-        screen.getByText(/Quienes la guardaron dejarán de verla en sus recetas/),
+        screen.getByText('Ya no aparecerá en Buscar. Quienes guardaron una copia la conservan.'),
       ).toBeInTheDocument();
     });
 
-    describe('a public recipe the server already has, switched to private (Q-05)', () => {
+    describe('a public recipe the server already has, switched to private', () => {
       const QUESTION = '¿Hacer privada «Guacamole»?';
       const syncedPublic = async () => {
         const saved = await ws.recipes.save(draft({ visibility: 'public' }));
@@ -398,7 +398,7 @@ describe('RecipeForm', { timeout: 30_000 }, () => {
 
         const dialog = await screen.findByRole('alertdialog', { name: QUESTION });
         expect(dialog).toHaveTextContent(
-          'Quienes la guardaron dejarán de verla en sus recetas y ya no aparecerá en Buscar.',
+          'Ya no aparecerá en Buscar. Quienes guardaron una copia la conservan',
         );
         const stay = within(dialog).getByRole('button', { name: 'Seguir editando' });
         expect(stay).toHaveFocus();
@@ -475,7 +475,7 @@ describe('RecipeForm', { timeout: 30_000 }, () => {
 
       await user.click(screen.getByRole('radio', { name: 'Pública' }));
       expect(
-        screen.getByText('Cualquier persona podrá encontrarla en Buscar y guardarla.'),
+        screen.getByText('Cualquier persona podrá encontrarla en Buscar y guardar una copia.'),
       ).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Guardar receta' }));
 

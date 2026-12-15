@@ -1,6 +1,6 @@
 'use client';
 
-import { BookmarkCheck, CircleAlert, CloudUpload } from 'lucide-react';
+import { BookmarkCheck, CloudUpload } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { cx } from '@/components/ui';
@@ -11,10 +11,10 @@ export interface RecipeCardProps {
   /** Picture address; null draws the "jar label" design. */
   imageUrl: string | null;
   isPending?: boolean;
-  /** A recipe of somebody else the user saved: bookmark mark (DESIGN_SYSTEM §6.1). */
+  /** In Buscar: a recipe of somebody else the user already has a copy of (DESIGN_SYSTEM §6.1). */
   isSaved?: boolean;
-  /** A saved recipe its author deleted or made private: only the notice is left. */
-  isUnavailable?: boolean;
+  /** A copy saved from somebody else's recipe: the username of its author. */
+  copiedFrom?: string | null;
   /** In Buscar, where everybody's recipes are mixed: this one is the user's. */
   isOwn?: boolean;
   /** Where the card leads; the recipe's page by default. */
@@ -29,6 +29,11 @@ const BACKGROUNDS = [
   'bg-card-5',
   'bg-card-6',
 ] as const;
+
+/** «Receta de @lucia»: who a copy was saved from. */
+export function copiedFromText(authorName: string): string {
+  return `Receta de @${authorName}`;
+}
 
 /** Stable color for a recipe: the same uid always gets the same one, also offline. */
 export function cardColorIndex(uid: string): number {
@@ -50,7 +55,7 @@ export function RecipeCard({
   imageUrl,
   isPending = false,
   isSaved = false,
-  isUnavailable = false,
+  copiedFrom = null,
   isOwn = false,
   href,
 }: RecipeCardProps) {
@@ -93,29 +98,29 @@ export function RecipeCard({
           </span>
         </>
       )}
-      <span className="relative line-clamp-3 p-3 text-center font-display text-lg font-semibold text-balance wrap-anywhere text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.4)] @[200px]:text-xl">
-        {name}
-        {isSaved ? <span className="sr-only">, guardada de otra persona</span> : null}
-        {isUnavailable ? <span className="sr-only">, ya no disponible</span> : null}
+      <span className="relative flex max-w-full flex-col items-center gap-1 p-3 text-center text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.4)]">
+        <span className="line-clamp-3 font-display text-lg font-semibold text-balance wrap-anywhere @[200px]:text-xl">
+          {name}
+        </span>
+        {copiedFrom ? (
+          <>
+            <span aria-hidden="true" className="line-clamp-1 text-sm font-medium wrap-anywhere">
+              {copiedFromText(copiedFrom)}
+            </span>
+            <span className="sr-only">, {copiedFromText(copiedFrom)}</span>
+          </>
+        ) : null}
+        {isSaved ? <span className="sr-only">, guardada en tus recetas</span> : null}
         {isOwn ? <span className="sr-only">, receta tuya</span> : null}
         {isPending ? <span className="sr-only">, pendiente de sincronizar</span> : null}
       </span>
       {isSaved ? (
         <span
           aria-hidden="true"
-          title="Guardada de otra persona"
+          title="Guardada en tus recetas"
           className="absolute top-2 right-2 flex size-7 items-center justify-center rounded-full bg-overlay-card text-white"
         >
           <BookmarkCheck size={16} />
-        </span>
-      ) : null}
-      {isUnavailable ? (
-        <span
-          aria-hidden="true"
-          className="absolute inset-x-2 bottom-2 flex min-h-6 items-center justify-center gap-1 rounded-full bg-overlay-card px-2 text-xs font-semibold text-white"
-        >
-          <CircleAlert size={14} />
-          No disponible
         </span>
       ) : null}
       {isOwn ? (

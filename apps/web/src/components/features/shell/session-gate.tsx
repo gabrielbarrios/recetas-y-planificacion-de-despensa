@@ -1,18 +1,67 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { SHARED_LIST_PATH } from '@despensa/shared';
 import { useSessionState } from '@/data';
 import { InitialDownload } from './initial-download';
 import { LoadingScreen } from './loading-screen';
 
 const LOGIN_PATH = '/login/';
 
-/** Only same-site paths are accepted as a return target. */
+/** The page of a shared list with its token, and nothing else. */
+const SHARED_LIST_RETURN = new RegExp(
+  `^${SHARED_LIST_PATH.replace(/\/$/, '')}/?\\?t=[A-Za-z0-9_-]{1,64}$`,
+);
+
+/** «/compartida/?t=…»: where a shared link leads, as a same-origin path. */
+export function sharedListPath(token: string): string {
+  return `${SHARED_LIST_PATH}?t=${encodeURIComponent(token)}`;
+}
+
+/** True for the page of a shared list (`/compartida/?t=<token>`) and nothing else. */
+export function isSharedListPath(value: string | null): value is string {
+  return value !== null && SHARED_LIST_RETURN.test(value);
+}
+
+/**
+ * Only same-site paths are accepted as a return target. A path into the
+ * shared list page must be exactly that page with its token: it is the one
+ * target that arrives in links from outside the app (WhatsApp).
+ */
 export function safeNextPath(value: string | null): string {
   if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\'))
     return '/';
+  // Control characters have no place in a path of the app.
+  if ([...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f))
+    return '/';
+  if (value.startsWith(SHARED_LIST_PATH.replace(/\/$/, '')) && !isSharedListPath(value)) return '/';
   return value;
+}
+
+/** «?next=…» of the current address, kept when moving between login and registro. */
+export function nextQuery(search: string): string {
+  const next = new URLSearchParams(search).get('next');
+  const safe = safeNextPath(next);
+  return safe === '/' ? '' : `?next=${encodeURIComponent(safe)}`;
+}
+
+/** What login and registro say when the user arrives from a shared list. */
+export const SHARED_INTRO =
+  'Para ver la lista de compras que te compartieron necesitas una cuenta de Despensa. Inicia sesión o crea una.';
+
+/**
+ * Where the auth screens send the user afterwards, read once on the client:
+ * the `?next=` to keep on the links between login and registro, and whether
+ * it is a shared list (the screens then say why an account is needed).
+ */
+export function useReturnTarget(): { query: string; toSharedList: boolean } {
+  const [target, setTarget] = useState({ query: '', toSharedList: false });
+  useEffect(() => {
+    const next = safeNextPath(new URLSearchParams(window.location.search).get('next'));
+    setTarget({ query: nextQuery(window.location.search), toSharedList: isSharedListPath(next) });
+  }, []);
+  return target;
 }
 
 /**

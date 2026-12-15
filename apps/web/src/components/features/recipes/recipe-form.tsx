@@ -196,9 +196,9 @@ export function RecipeForm({ recipe, imageSource = null }: RecipeFormProps) {
     });
   };
 
-  // Decision Q-05: people who saved a public recipe lose it when it becomes
-  // private, so that change is confirmed before it is saved. Only when the
-  // server already knows the recipe: nobody can have saved one never sent.
+  // A public recipe that becomes private leaves Buscar, so that change is
+  // confirmed before it is saved. Only when the server already knows the
+  // recipe: one never sent was never public. Copies others saved stay theirs.
   const [confirmingPrivate, setConfirmingPrivate] = useState<RecipeFormValues | null>(null);
   const hidesFromOthers = (current: RecipeFormValues) =>
     recipe !== undefined &&
@@ -321,13 +321,13 @@ export function RecipeForm({ recipe, imageSource = null }: RecipeFormProps) {
                 isDisabled={isSaving}
                 description={
                   field.value === 'public'
-                    ? 'Cualquier persona podrá encontrarla en Buscar y guardarla.'
+                    ? 'Cualquier persona podrá encontrarla en Buscar y guardar una copia.'
                     : 'Solo tú puedes verla.'
                 }
               />
               {losesAudience ? (
                 <Alert variant="warning" title="Dejará de ser pública">
-                  Quienes la guardaron dejarán de verla en sus recetas y ya no aparecerá en Buscar.
+                  Ya no aparecerá en Buscar. Quienes guardaron una copia la conservan.
                 </Alert>
               ) : null}
             </div>
@@ -513,8 +513,8 @@ export function RecipeForm({ recipe, imageSource = null }: RecipeFormProps) {
           if (confirmingPrivate) await save(confirmingPrivate);
         }}
       >
-        Quienes la guardaron dejarán de verla en sus recetas y ya no aparecerá en Buscar. Tú la
-        conservas con todo su contenido.
+        Ya no aparecerá en Buscar. Quienes guardaron una copia la conservan, y tú la conservas con
+        todo su contenido.
       </ConfirmDialog>
     </form>
   );

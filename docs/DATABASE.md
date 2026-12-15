@@ -29,6 +29,8 @@ erDiagram
   PLAN_MEAL }o--|| MEAL_TYPE : "es de tipo"
   PANTRY_PLAN ||--o| SHOPPING_LIST : genera
   SHOPPING_LIST ||--o{ SHOPPING_LIST_ITEM : contiene
+  SHOPPING_LIST ||--o{ SHOPPING_LIST_MEMBER : "se comparte con"
+  USER ||--o{ SHOPPING_LIST_MEMBER : "es miembro"
 ```
 
 ## 2. Cambios frente a la lista de entidades del requerimiento
@@ -102,6 +104,8 @@ Tabla `up_users`. Campos de Strapi: `username` (único, requerido), `email` (ún
 | `steps` | componente repetible `recipe.step` | Sí | Mínimo 1, máximo 100 |
 | `image` | media (una imagen) | No | JPEG, PNG o WebP; máx. 5 MB |
 | `nameNormalized` | texto | — | Derivado con `normalizeName`: minúsculas y sin acentos. Sobre él busca `GET /recipes/public` |
+| `copiedFromUid` | texto (UUID), columna `copied_from_uid` | No | En una copia (API_SPECIFICATION §6): `uid` de la receta copiada. Copia, no relación: sobrevive a que el autor la elimine. Lo pone solo el servidor y ningún `PUT` lo cambia |
+| `copiedFromAuthor` | texto, columna `copied_from_author` | No | `username` del autor de la receta copiada, al copiarla |
 
 Más los campos comunes. Tabla `recipes`; `mealTypes` en la tabla de enlace `recipes_meal_types_lnk (recipe_id, meal_type_id, meal_type_ord)`; `image` en la tabla polimórfica de Strapi `files_related_mph`. Los tipos de comida se guardan en el orden del catálogo, no en el que los envió el cliente.
 
@@ -231,7 +235,7 @@ Más los campos comunes.
 
 ### saved-recipe
 
-Receta pública ajena que el usuario guardó. Implementado en la Fase 3. Tabla `saved_recipes`.
+Receta pública ajena que el usuario guardó. Implementado en la Fase 3. Tabla `saved_recipes`. **Heredado desde el 14 dic 2026**: guardar ahora crea una copia (`recipe` con `copiedFromUid`) y cada arranque convierte los enlaces vivos en copias (§6, "Recetas guardadas → copias"). La tabla y la entidad del feed se conservan para los clientes anteriores a las copias y para que los dispositivos reciban el borrado de cada enlace.
 
 | Campo | Columna | Tipo | Regla |
 |---|---|---|---|
@@ -284,10 +288,25 @@ Cabecera de la lista de compras de un plan. Implementado en la Fase 5. Tabla `sh
 |---|---|---|---|
 | `plan` | `plan_id` | relación `manyToOne` a `pantry-plan` (`useJoinTable: false`) | Del mismo dueño y vivo al escribir. Inmutable. Una lista viva por plan |
 | `generatedAt` | `generated_at` | fecha y hora | Última generación; la envía el cliente |
+| `shareToken` | `share_token` | texto (43), privado, nulo | Token del enlace compartido mientras la lista está compartida. Se guarda porque los dispositivos del dueño lo reciben por el feed (`share.token`) |
+| `shareTokenHash` | `share_token_hash` | texto (64), privado, nulo | SHA-256 hexadecimal del token: la lectura compartida busca por aquí (índice único parcial, §5), nunca por el token |
+| `sharedAt` | `shared_at` | fecha y hora, privado, nulo | Cuándo se creó el enlace (`share.createdAt`) |
 
 Más los campos comunes. La relación es 1:1 en la práctica: se declara `manyToOne` para tener la columna `plan_id` y la unicidad la impone el índice parcial `shopping_lists_plan_live_uq` (§5), que solo cuenta las listas vivas. Un `PUT` con otro `uid` para un plan que ya tiene lista viva no crea nada y responde con la existente (API_SPECIFICATION §7).
 
-La lista se elimina lógicamente junto con su plan, en la misma transacción. No tiene borrado propio.
+La lista se elimina lógicamente junto con su plan, en la misma transacción. No tiene borrado propio. Al eliminarse, sus tres columnas de enlace quedan en nulo y sus miembros se borran.
+
+### shopping-list-member
+
+Usuario que abrió el enlace de una lista compartida de otra persona (API_SPECIFICATION §7, "Lista compartida"). Implementado el 14 dic 2026. Tabla `shopping_list_members`. **No es sincronizable** (sin campos comunes, sin feed) ni tiene rutas propias: lo escribe `GET /shared-lists/:token` y lo borran la revocación y la eliminación del plan.
+
+| Campo | Columna | Tipo | Regla |
+|---|---|---|---|
+| `list` | `list_id` | relación `manyToOne` a `shopping-list` (`useJoinTable: false`) | Lista compartida |
+| `user` | `user_id` | relación `manyToOne` a usuario (`useJoinTable: false`), privada | Miembro; nunca el dueño |
+| `joinedAt` | `joined_at` | fecha y hora | Primera visita |
+
+Único `(list_id, user_id)` (§5). Las membresías se borran **físicamente**: al revocar el enlace (todas las de la lista), al eliminar el plan y su lista. Unirse toma el bloqueo del dueño y sube la `version` y el `change_seq` de la cabecera de la lista (sin tocar su `last_op_id`), porque `share.members` cambia. Los nombres de los miembros se cargan al serializar la cabecera con una consulta por lote de listas (`attachShareMembers`, gancho `hydrate` de la entidad), en el feed y en las respuestas del dueño.
 
 ### shopping-list-item
 
@@ -308,6 +327,7 @@ Registro propio (no componente) porque cada producto se marca de forma independi
 | `sources` | `sources` | JSON | Lista de `{ recipeUid, recipeName, date, mealType, quantityText, unitName }`: entre 1 y 500 en un producto `recipes`, vacía (`[]`) en uno `manual`. Cada `recipeUid` es una receta del plan al escribir |
 | `checked` | `checked` | booleano | Por defecto `false` |
 | `checkedAt` | `checked_at` | fecha y hora, nulo | Cuándo se marcó por última vez; decide entre marcas simultáneas |
+| `checkedBy` | `checked_by` | texto, nulo | `username` de quien hizo la marca vigente (dueño o miembro de la lista compartida). Nulo en filas anteriores al campo |
 | `sortOrder` | `sort_order` | entero | Orden dentro de la lista |
 
 Más los campos comunes, incluido `owner_id` (el mismo de la lista), que es lo que usan el feed y las comprobaciones de propiedad. Guarda copias a propósito: la lista debe poder consultarse igual aunque después cambien o se eliminen recetas, ingredientes o tiendas.
@@ -392,6 +412,10 @@ La sincronización de schema de Strapi solo elimina los índices que ella misma 
 | `pantry_plans` | `pantry_plans_dates_ck` | `CHECK (end_date >= start_date AND end_date <= start_date + 30)` | Un plan no va hacia atrás ni dura más de 31 días |
 | `shopping_lists`, `shopping_list_items` | `<tabla>_uid_uq`, `<tabla>_owner_change_seq_idx` | Comunes a toda tabla sincronizable | Acceso por identificador; feed de cambios |
 | `shopping_lists` | `shopping_lists_plan_live_uq` | `UNIQUE (plan_id) WHERE deleted_at IS NULL` | Una lista viva por plan |
+| `shopping_lists` | `shopping_lists_share_token_hash_uq` | `UNIQUE (share_token_hash) WHERE share_token_hash IS NOT NULL` | Abrir una lista compartida por el hash de su token |
+| `shopping_list_members` | `shopping_list_members_list_user_uq` | `UNIQUE (list_id, user_id)` | Una membresía por usuario y lista |
+| `shopping_list_members` | `shopping_list_members_user_idx` | `(user_id)` | `GET /shared-lists`: las listas de un miembro |
+| `recipes` | `recipes_owner_copied_from_live_uq` | `UNIQUE (owner_id, copied_from_uid) WHERE deleted_at IS NULL AND copied_from_uid IS NOT NULL` | Una copia viva por usuario y receta; responde `isSaved` y el reapunte de planes |
 | `shopping_list_items` | `shopping_list_items_list_sort_idx` | `(list_id, sort_order)` | Productos de una lista en su orden (respuesta del `PUT`) |
 | `shopping_list_items` | `shopping_list_items_quantity_ck` | `CHECK (quantity_num > 0 AND quantity_den > 0)` | Integridad de las cantidades |
 | `shopping_list_items` | `shopping_list_items_origin_ck` | `CHECK (origin IN ('recipes', 'manual') AND (origin <> 'manual' OR sources = '[]'::jsonb))` | Dos orígenes; un producto agregado a mano no lleva orígenes de receta. Un `NULL` pasa a propósito (filas de la versión anterior durante un despliegue). Se crea después de rellenar los nulos |
@@ -422,7 +446,8 @@ Las relaciones a otros modelos que necesiten índices compuestos se declaran con
 - **Borrado lógico** en todo lo sincronizable. Una tarea programada borra físicamente los registros con `deletedAt` más antiguo que el periodo de retención (ver "Purga de eliminados" al final de esta sección); un dispositivo cuyo cursor es anterior a lo purgado hace una descarga completa (`410 CURSOR_EXPIRED`).
 - **Usuario eliminado desde el panel**: la llave foránea deja `owner_id` en nulo (`ON DELETE SET NULL`, comportamiento de Strapi); esos registros quedan huérfanos e inaccesibles por la API hasta que exista el borrado en cascada previsto abajo.
 - **Eliminar una receta** propia, o volverla privada: los `saved-recipe` de otros usuarios no se tocan y quedan apuntando a una receta no disponible; quien la guardó lo sabe por `POST /saved-recipes/check` (ver `saved-recipe`). Eliminar es borrado lógico de la receta. Los planes conservan `recipeUid` y `recipeName`: ninguna escritura sobre una receta toca un plan, ni su versión ni su lugar en el feed (implementado y probado en la Fase 4).
-- **Eliminar un plan**: borrado lógico del plan, de su lista de compras y de cada producto vivo de esa lista, en la misma transacción; cada registro toma su propio número de secuencia y sale en el feed como borrado (implementado y probado en la Fase 5). Las filas de sus comidas se conservan.
+- **Copias de recetas**: una copia no tiene relación con su original (solo `copied_from_uid` y `copied_from_author`, copiados). Editar, ocultar, eliminar o purgar la original, o cambiar su imagen, no toca la copia: tiene su propio archivo de imagen.
+- **Eliminar un plan**: borrado lógico del plan, de su lista de compras y de cada producto vivo de esa lista, en la misma transacción (además, el enlace compartido de la lista queda anulado y sus miembros se borran); cada registro toma su propio número de secuencia y sale en el feed como borrado (implementado y probado en la Fase 5). Las filas de sus comidas se conservan.
 - **Modificar un plan** no toca su lista: el cliente la regenera con `PUT /shopping-lists/:uid`. Los orígenes de la lista se comprueban contra las comidas del plan solo en el momento de guardarla.
 - **Eliminar u ocultar una receta, un ingrediente, una unidad o una tienda** no toca ninguna lista: los productos guardan copias.
 - **Eliminar un usuario** (fuera del alcance de la versión 1, pero previsto): borrado en cascada de todos sus registros y archivos.
@@ -430,6 +455,28 @@ Las relaciones a otros modelos que necesiten índices compuestos se declaran con
 - **Ingredientes y unidades personalizados**: no se pueden eliminar mientras una receta viva del mismo usuario los use (`409 IN_USE`). Los globales nunca se eliminan.
 - **Tiendas eliminadas**: las recetas que las referencian no se modifican (ver `store`).
 - **Referencias cruzadas**: el servicio valida, dentro de la transacción de la escritura y con el bloqueo del usuario tomado, que el ingrediente y la unidad de cada línea de receta sean globales o personalizados vivos del mismo dueño y que la tienda sea una tienda viva del mismo dueño (cuatro consultas, sea cual sea el tamaño de la receta); y valida, con tres consultas sea cual sea el número de comidas, que cada receta de un plan sea propia y viva, o guardada por el usuario y pública en ese momento. Un espacio que no cambió respecto a la versión guardada del mismo plan se acepta aunque su receta ya no sea accesible (API_SPECIFICATION §7).
+
+### Recetas guardadas → copias
+
+Migración de datos del 14 dic 2026 (`apps/backend/src/recipes/migrate-saved.ts`). Corre **en cada arranque**, en el `bootstrap`, después de índices y permisos; también a mano con `pnpm --filter @despensa/backend run migrate:saved-recipes` (requiere el backend compilado; imprime `MIGRATION_RESULT <json>`).
+
+Por cada `saved-recipe` vivo, en orden de `id` y por lotes de 100, en **una transacción por enlace** con el bloqueo del usuario que guardó:
+
+1. Se vuelve a leer el enlace bajo el bloqueo; si ya no está vivo (otro proceso lo convirtió) se salta.
+2. Si la receta sigue **pública, viva, de otro usuario existente**: se crea la copia con las mismas reglas que `POST /recipes/:uid/copies` (sin tiendas, imagen duplicada, personalizados del autor resueltos en el catálogo del usuario, `copiedFrom`), con `uid` = UUID v5 del `uid` del enlace (determinista: una corrida interrumpida y repetida encuentra su copia). Si el usuario ya tenía una copia viva de esa receta, se reutiliza.
+3. Los **planes vivos** del usuario cuyas comidas tienen `recipe_uid` = la original pasan a la copia (`recipe_id` y `recipe_uid`; `recipe_name` se conserva), y cada plan afectado toma `version + 1` y su `changeSeq`.
+4. Los **productos vivos** de sus listas cuyos `sources` mencionan la original pasan a mencionar la copia (mismo `version + 1` y `changeSeq` por producto), para que lista y plan sigan de acuerdo.
+5. El enlace se elimina lógicamente (`version + 1`, `changeSeq`).
+6. Si la receta ya no está disponible (privada, eliminada, de un usuario borrado), solo el paso 5. Los planes conservan el `uid` y el nombre que tenían.
+
+Todo lo escrito lleva `last_op_id` = UUID v5 del enlace y entra en el feed del usuario.
+
+- **Idempotente.** Un enlace convertido ya no está vivo; un segundo arranque no escribe nada (probado en `tests/api/saved-recipes.test.ts`).
+- **Varios procesos.** Un bloqueo consultivo (`pg_try_advisory_xact_lock(4471003)`) evita trabajo duplicado: el proceso que no lo obtiene sigue arrancando sin convertir. La corrección no depende de él: cada enlace se convierte bajo el bloqueo de su usuario y después de releerlo.
+- **Se puede apagar** con `SAVED_RECIPES_MIGRATION_ENABLED=false` (por defecto `true`); el script manual corre igual.
+- **No bloquea el arranque.** Espera hasta 60 s; lo que falte sigue en segundo plano con el servidor ya escuchando. Un enlace que falla se registra en el log y se reintenta en el siguiente arranque; nunca detiene a los demás ni al servidor.
+- **Entretanto** (enlaces sin convertir, o creados por un cliente viejo después del arranque): siguen valiendo para `isSaved` y para asignar la receta a un plan, como antes.
+- **Purga.** Los enlaces eliminados se purgan a los 90 días como cualquier eliminado; mientras tanto retienen la purga de su receta original (tabla de abajo), no la de la copia, que no la referencia.
 
 ### Purga de eliminados
 

@@ -1,7 +1,7 @@
 import type { ApiErrorDetail } from '@despensa/shared';
 import type { PlanData } from '@despensa/types';
 import { MEAL_TYPE_UID, RECIPE_UID } from '../catalog/models';
-import { findSavedRecipeIds } from '../recipes/saved';
+import { findLinkedRecipeIds } from '../recipes/saved';
 import type { SyncedRow } from '../sync/synced-resource';
 import { referenceNotFound } from '../utils/api-error';
 import { slotKey, type PlanRow } from './serialize';
@@ -41,8 +41,14 @@ interface RecipeHead extends SyncedRow {
  *
  * A recipe may be assigned when it is a live recipe of the caller, or a
  * recipe of somebody else that is public and alive right now and that the
- * caller holds a live saved link to. The name stored next to it is always
- * the recipe's current one: the client cannot send it.
+ * caller holds a live saved link to (links left by clients older than copies,
+ * until the conversion at start reaches them). The name stored next to it is
+ * always the recipe's current one: the client cannot send it.
+ *
+ * A recipe of somebody else that the caller holds a live copy of is stored
+ * as that copy (its uid and name): the plan points at the caller's own
+ * recipe, as the conversion of saved links does (recipes/migrate-saved.ts).
+ * That keeps a write queued by a client that still knew the original working.
  *
  * One exception keeps an old plan editable: a slot whose (date, mealType,
  * recipeUid) is exactly what the stored version of this same plan holds is
@@ -50,7 +56,7 @@ interface RecipeHead extends SyncedRow {
  * deleted or hidden since. Nothing new can be learned through it: the uid and
  * the name were already in the caller's plan.
  *
- * Three queries whatever the number of meals. Throws 422 REFERENCE_NOT_FOUND
+ * Four queries whatever the number of meals. Throws 422 REFERENCE_NOT_FOUND
  * listing every failing path.
  */
 export async function resolvePlanReferences(
@@ -77,13 +83,27 @@ export async function resolvePlanReferences(
         }) as Promise<RecipeHead[]>),
   ]);
 
-  const foreignPublic = recipes.filter(
-    (recipe) => recipe.owner?.id !== ownerId && recipe.visibility === 'public' && !recipe.deletedAt,
+  const foreign = recipes.filter((recipe) => recipe.owner?.id !== ownerId);
+  const foreignPublic = foreign.filter(
+    (recipe) => recipe.visibility === 'public' && !recipe.deletedAt,
   );
-  const saved = await findSavedRecipeIds(
-    ownerId,
-    foreignPublic.map((recipe) => recipe.id),
-  );
+  const [saved, copies] = await Promise.all([
+    findLinkedRecipeIds(
+      ownerId,
+      foreignPublic.map((recipe) => recipe.id),
+    ),
+    foreign.length === 0
+      ? Promise.resolve<RecipeHead[]>([])
+      : (strapi.db.query(RECIPE_UID).findMany({
+          select: ['id', 'uid', 'name', 'copiedFromUid'],
+          where: {
+            owner: { id: ownerId },
+            copiedFromUid: { $in: foreign.map((recipe) => recipe.uid) },
+            deletedAt: { $null: true },
+          },
+        }) as Promise<RecipeHead[]>),
+  ]);
+  const copyOf = new Map(copies.map((copy) => [String(copy.copiedFromUid), copy]));
 
   const recipeByUid = new Map(recipes.map((recipe) => [recipe.uid, recipe]));
   const usable = (recipe: RecipeHead): boolean =>
@@ -130,6 +150,17 @@ export async function resolvePlanReferences(
         recipeId: recipe?.id ?? null,
         recipeUid: meal.recipeUid,
         recipeName: before.recipeName ?? (recipe && usable(recipe) ? recipe.name : null),
+      });
+      return;
+    }
+    const copy = copyOf.get(meal.recipeUid);
+    if (copy) {
+      meals.push({
+        date: meal.date,
+        mealTypeId,
+        recipeId: copy.id,
+        recipeUid: copy.uid,
+        recipeName: copy.name,
       });
       return;
     }

@@ -6,6 +6,7 @@ import {
   reduceFraction,
 } from '@despensa/shared';
 import { planDateSchema } from './plan';
+import { shoppingListShareSchema } from './shared-list';
 import { mealTypeKeySchema } from './recipe';
 import { syncedResourceSchema, uidSchema, writeEnvelopeSchema } from './sync';
 
@@ -144,6 +145,8 @@ export const shoppingListItemSchema = syncedResourceSchema.extend({
   sources: z.array(shoppingListSourceResponseSchema),
   checked: z.boolean(),
   checkedAt: z.string().nullable(),
+  /** Username of whoever made the latest mark: the owner or a member of the shared list. */
+  checkedBy: z.string().nullable().default(null),
   sortOrder: z.number().int(),
 });
 
@@ -151,6 +154,8 @@ export const shoppingListItemSchema = syncedResourceSchema.extend({
 export const shoppingListSchema = syncedResourceSchema.extend({
   planUid: uidSchema,
   generatedAt: z.string(),
+  /** Null while not shared. Set and cleared by the share endpoints only. */
+  share: shoppingListShareSchema.nullable().default(null),
 });
 
 /** Response of PUT /shopping-lists/:uid: the header with its current products. */

@@ -51,6 +51,20 @@
     "generatedAt": {
       "type": "datetime",
       "required": true
+    },
+    "shareToken": {
+      "type": "string",
+      "maxLength": 43,
+      "private": true
+    },
+    "shareTokenHash": {
+      "type": "string",
+      "maxLength": 64,
+      "private": true
+    },
+    "sharedAt": {
+      "type": "datetime",
+      "private": true
     }
   }
 }

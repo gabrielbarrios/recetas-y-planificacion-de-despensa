@@ -115,17 +115,18 @@ describe('SearchScreen', { timeout: 20_000 }, () => {
     expect(requests(ws)[0]?.query.get('seed')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it('marks saved recipes and the user own ones, in words; others open the public page', async () => {
+  it('marks the recipes the user has a copy of and the user own ones, in words; others open the public page', async () => {
     const saved = ws.server.publishForeign({ name: 'Mole de olla' });
     const other = ws.server.publishForeign({ name: 'Tinga' });
-    await ws.savedRecipes.save(saved);
+    // The copy is private: it is not among the results, its original is marked.
+    await ws.recipeCopies.save(saved);
     const own = await ws.recipes.save(draft({ name: 'Guacamole', visibility: 'public' }));
     await ws.engine.runCycle();
     render(<SearchScreen />);
 
     await waitFor(() => expect(cards()).toHaveLength(3));
     expect(
-      screen.getByRole('link', { name: 'Mole de olla, guardada de otra persona' }),
+      screen.getByRole('link', { name: 'Mole de olla, guardada en tus recetas' }),
     ).toHaveAttribute('href', `/recetas/ver/?id=${saved.uid}&from=buscar`);
     expect(screen.getByRole('link', { name: 'Tinga' })).toHaveAttribute(
       'href',

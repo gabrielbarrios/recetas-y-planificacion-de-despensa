@@ -2,10 +2,16 @@ import type { ApiErrorDetail } from '@despensa/shared';
 import { shoppingListDataSchema, shoppingListItemCheckSchema } from '@despensa/validation';
 import type { ShoppingList, ShoppingListData, ShoppingListItem } from '@despensa/types';
 import { PANTRY_PLAN_UID } from '../../plans/models';
-import { applyItemChanges, planItemChanges, type ItemChanges } from '../../shopping/items';
+import {
+  applyItemChanges,
+  planItemChanges,
+  usernameOf,
+  type ItemChanges,
+} from '../../shopping/items';
 import { SHOPPING_LIST_ITEM_UID, SHOPPING_LIST_UID } from '../../shopping/models';
 import {
   ITEM_POPULATE,
+  attachShareMembers,
   LIST_POPULATE,
   serializeItem,
   serializeList,
@@ -90,6 +96,7 @@ export const shoppingListEntity: SyncedEntity<
   toAttributes: (data, prepared) => ({ plan: prepared.planId, generatedAt: data.generatedAt }),
 
   serialize: serializeList,
+  hydrate: attachShareMembers,
   serializeWrite: serializeListWithItems,
 
   // A plan has one live list. A new uid for a plan that already has one (two
@@ -131,7 +138,11 @@ export const shoppingListEntity: SyncedEntity<
 
     return {
       planId: plan.id,
-      items: await planItemChanges(ownerId, existing?.id ?? null, data.items),
+      items: await planItemChanges(
+        { ownerId, username: await usernameOf(ownerId) },
+        existing?.id ?? null,
+        data.items,
+      ),
     };
   },
 

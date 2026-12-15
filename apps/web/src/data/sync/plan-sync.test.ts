@@ -146,12 +146,11 @@ describe('pantry plans against the fake server', () => {
   });
 
   it('REFERENCE_NOT_FOUND: the refusal is kept and shown as a sync problem, not lost', async () => {
-    const mole = ws.server.publishForeign({ name: 'Mole de olla', mealTypes: ['cena'] });
-    await ws.savedRecipes.save(mole);
+    const mole = await ws.recipes.save(draft({ name: 'Mole de olla', mealTypes: ['cena'] }));
     await ws.engine.runCycle();
     const plan = await ws.plans.accept(dinnerPlan(mole.uid));
-    // Its author makes it private before this device sends the plan or learns about it.
-    ws.server.hideForeign(mole.uid);
+    // Deleted on another device before this one sends the plan or learns about it.
+    ws.server.remoteDelete(mole.uid);
 
     const result = await ws.engine.runCycle();
 

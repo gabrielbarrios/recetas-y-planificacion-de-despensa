@@ -5,7 +5,7 @@
  *
  * Rules:
  * - Only the candidates given are used (the caller passes the user's own
- *   recipes and the saved ones that are still available; never others).
+ *   recipes, copies of other people's recipes included; never others).
  * - A recipe fills a slot only if it has that slot's meal type and passes the
  *   filters; a recipe without the datum a filter looks at is left out.
  * - No recipe repeats inside the plan while there are enough. A recipe with

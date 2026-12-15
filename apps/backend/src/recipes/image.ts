@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { copyFile, open, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { RECIPE_LIMITS } from '@despensa/shared';
 import type { Recipe } from '@despensa/types';
 import { RECIPE_UID } from '../catalog/models';
@@ -8,6 +10,7 @@ import { lockSyncState, nextChangeSeq, type SqlExecutor } from '../sync/sync-sta
 import { findByUid, type SyncedRow } from '../sync/synced-resource';
 import { fileTooLarge, notFound, unsupportedMediaType, validationError } from '../utils/api-error';
 import type { Ctx } from '../utils/context';
+import { toAbsoluteUrl } from '../utils/public-url';
 import { serializeOwnRecipe, type ImageFile, type RecipeRow } from './serialize';
 
 type ImageType = {
@@ -136,7 +139,7 @@ async function removeStoredImage(file: ImageFile): Promise<void> {
 }
 
 /** Deletes what the provider stored for a file whose database row was rolled back. */
-async function discardUpload(file: ImageFile): Promise<void> {
+export async function discardUpload(file: ImageFile): Promise<void> {
   const provider = uploadPlugin().provider as { delete(file: unknown): Promise<unknown> };
   const formats = Object.values(file.formats ?? {}).filter((format) => format !== undefined);
   await Promise.allSettled([file, ...formats].map((stored) => provider.delete(stored)));
@@ -202,6 +205,69 @@ async function writeImage(
   return recipe;
 }
 
+/** Stores a file under a random name the client never chose, with its reduced copies. */
+async function storeImage(filepath: string, size: number, type: ImageType): Promise<ImageFile> {
+  const name = `receta-${randomBytes(16).toString('hex')}${type.ext}`;
+  const [file] = await uploadService().upload({
+    data: { fileInfo: { name } },
+    files: {
+      filepath,
+      originalFilename: name,
+      mimetype: type.mime,
+      detectedMimeType: type.mime,
+      size,
+    },
+  });
+  if (!file) throw new Error('The upload service returned no file');
+  return file;
+}
+
+/** Copies the bytes of a stored file to `target`, whatever the provider. */
+async function fetchStoredFile(file: ImageFile, target: string): Promise<void> {
+  if (file.provider === 'local' && file.url.startsWith('/')) {
+    const publicDir = strapi.dirs.static.public;
+    const source = path.resolve(publicDir, `.${file.url}`);
+    if (!source.startsWith(`${path.resolve(publicDir)}${path.sep}`)) {
+      throw new Error(`Stored file ${file.id} points outside the public folder`);
+    }
+    await copyFile(source, target);
+    return;
+  }
+  const response = await fetch(toAbsoluteUrl(file.url));
+  if (!response.ok) throw new Error(`Stored file ${file.id} answered ${response.status}`);
+  await writeFile(target, Buffer.from(await response.arrayBuffer()));
+}
+
+/**
+ * Stores a new, independent file with the same picture as `file`: a copy of
+ * a recipe gets its own image, so replacing or purging the original's never
+ * touches it. Returns null, and logs why, when the original cannot be read
+ * (its file is gone from the storage): the copy is then made without image.
+ * Errors of the upload itself are thrown, so the caller's transaction rolls
+ * back; the caller discards the stored file (`discardUpload`) on rollback.
+ */
+export async function duplicateImage(file: ImageFile): Promise<ImageFile | null> {
+  const temp = path.join(os.tmpdir(), `despensa-copy-${randomBytes(12).toString('hex')}`);
+  try {
+    let type: ImageType | null;
+    let size: number;
+    try {
+      await fetchStoredFile(file, temp);
+      size = (await stat(temp)).size;
+      type = size > 0 ? detectImageType(await readHead(temp, 12)) : null;
+      if (!type) throw new Error(`Stored file ${file.id} is not a JPEG, PNG or WebP image`);
+    } catch (error) {
+      strapi.log.warn(
+        `Recipe copy made without image: could not read file ${file.id} (${error instanceof Error ? error.message : String(error)})`,
+      );
+      return null;
+    }
+    return await storeImage(temp, size, type);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
 export async function setRecipeImage(
   input: ImageWrite & { readFile: () => Promise<UploadedImage> },
 ): Promise<Recipe> {
@@ -212,22 +278,8 @@ export async function setRecipeImage(
 
   const image = await input.readFile();
 
-  return writeImage(input, async () => {
-    // The stored name never comes from the client and cannot be guessed.
-    const name = `receta-${randomBytes(16).toString('hex')}${image.ext}`;
-    const [file] = await uploadService().upload({
-      data: { fileInfo: { name } },
-      files: {
-        filepath: image.filepath,
-        originalFilename: name,
-        mimetype: image.mime,
-        detectedMimeType: image.mime,
-        size: image.size,
-      },
-    });
-    if (!file) throw new Error('The upload service returned no file');
-    return file;
-  });
+  // The stored name never comes from the client and cannot be guessed.
+  return writeImage(input, () => storeImage(image.filepath, image.size, image));
 }
 
 export function removeRecipeImage(input: ImageWrite): Promise<Recipe> {

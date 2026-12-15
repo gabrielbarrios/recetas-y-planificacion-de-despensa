@@ -23,6 +23,8 @@ export default {
     const data = parseOrThrow(checkDataSchema, body.data);
 
     ctx.status = 200;
-    ctx.body = { data: await checkItem({ ownerId: user.id, uid, opId, data }) };
+    ctx.body = {
+      data: await checkItem({ ownerId: user.id, username: user.username, uid, opId, data }),
+    };
   },
 };

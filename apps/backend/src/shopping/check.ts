@@ -7,6 +7,8 @@ import { ITEM_POPULATE, serializeItem, type ItemRow } from './serialize';
 
 export interface CheckInput {
   ownerId: number;
+  /** Username of whoever marks: recorded as `checkedBy`. */
+  username: string;
   uid: string;
   opId: string;
   data: ShoppingListItemCheck['data'];
@@ -23,7 +25,7 @@ export interface CheckInput {
  * touched.
  */
 export async function checkItem(input: CheckInput): Promise<ShoppingListItem> {
-  const { ownerId, uid, opId, data } = input;
+  const { ownerId, uid, opId, data, username } = input;
   const query = strapi.db.query(SHOPPING_LIST_ITEM_UID);
   const populate = { owner: { select: ['id'] }, ...ITEM_POPULATE };
 
@@ -43,6 +45,7 @@ export async function checkItem(input: CheckInput): Promise<ShoppingListItem> {
       data: {
         checked: data.checked,
         checkedAt,
+        checkedBy: username,
         version: row.version + 1,
         changeSeq,
         lastOpId: opId,

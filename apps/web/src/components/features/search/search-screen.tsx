@@ -19,7 +19,7 @@ import {
   resolveMediaUrl,
   useMealTypes,
   usePublicRecipeSearch,
-  useSavedRecipeUids,
+  useRecipeCopies,
   useSyncStatus,
 } from '@/data';
 import { remoteErrorText } from '../recipes/public-recipe-detail';
@@ -33,7 +33,6 @@ const PAGE_SIZE = 18;
 /** Dense grid (DESIGN_SYSTEM §3.6): 2, 3 or 6 columns, so 18 cards always fill whole rows. */
 const GRID = 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 xl:grid-cols-6';
 const NO_MEAL_TYPES: ReadonlyArray<{ key: string; name: string }> = [];
-const NO_SAVED: ReadonlySet<string> = new Set();
 
 /** Placeholders of one page; on phones only the first six, so the page does not grow three screens. */
 function PageSkeletons({ compactOnPhones = false }: { compactOnPhones?: boolean }) {
@@ -71,7 +70,7 @@ export function SearchScreen() {
   const { online } = useSyncStatus();
   const { state, search } = usePublicRecipeSearch(online);
   const mealTypes = useMealTypes();
-  const savedUids = useSavedRecipeUids() ?? NO_SAVED;
+  const copies = useRecipeCopies();
   const { announce, region } = useAnnouncer();
   const grid = useRef<HTMLDivElement | null>(null);
   const end = useRef<HTMLParagraphElement | null>(null);
@@ -185,7 +184,12 @@ export function SearchScreen() {
               <ul className={GRID}>
                 {items.map((recipe) => (
                   <li key={recipe.uid} data-recipe-card>
-                    <ResultCard recipe={recipe} isSaved={savedUids.has(recipe.uid)} />
+                    <ResultCard
+                      recipe={recipe}
+                      // The server knows of copies made on other devices; the
+                      // device, of the one just made here.
+                      isSaved={recipe.isSaved || copies?.has(recipe.uid) === true}
+                    />
                   </li>
                 ))}
               </ul>

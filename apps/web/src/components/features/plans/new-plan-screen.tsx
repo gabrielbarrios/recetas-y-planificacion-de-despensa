@@ -60,7 +60,7 @@ import {
   usePlanDraft,
   usePlanRecipes,
   useWorkspace,
-  type LibraryRecipe,
+  type LocalRecipe,
   type LocalMealType,
   type PlanDraft,
   type PlanDraftConfig,
@@ -219,7 +219,7 @@ function StepHeading({
 interface PlanWizardProps {
   /** Draft to continue; null starts from scratch. */
   initialDraft: PlanDraft | null;
-  recipes: readonly LibraryRecipe[];
+  recipes: readonly LocalRecipe[];
   mealTypes: readonly LocalMealType[];
   /** Move focus to the step when it appears (the wizard replaced another view). */
   focusOnMount: boolean;

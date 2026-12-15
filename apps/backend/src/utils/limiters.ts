@@ -48,3 +48,8 @@ export const searchRateLimit = lazy(({ search }) =>
 export const savedCheckRateLimit = lazy(({ search }) =>
   createRateLimiter({ max: search.max, windowMs: search.windowMs, key: userKey }),
 );
+
+/** GET /shared-lists and GET /shared-lists/:token: same limit as the search, counted apart. */
+export const sharedListRateLimit = lazy(({ search }) =>
+  createRateLimiter({ max: search.max, windowMs: search.windowMs, key: userKey }),
+);

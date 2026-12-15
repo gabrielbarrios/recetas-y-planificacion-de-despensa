@@ -47,6 +47,9 @@ export interface RecipeRow extends SyncedRow {
   steps?: { text: string }[] | null;
   image?: ImageFile | null;
   owner?: { id: number; username?: string } | null;
+  /** Set on copies of someone else's public recipe (./copy.ts). */
+  copiedFromUid?: string | null;
+  copiedFromAuthor?: string | null;
 }
 
 /**
@@ -88,7 +91,7 @@ export function serializeImage(file: ImageFile | null | undefined): RecipeImage 
 export interface RecipeViewer {
   /** User the response is for. */
   userId: number;
-  /** Whether that user saved the recipe (see ./saved.ts). */
+  /** Whether that user holds a live copy of the recipe (see ./saved.ts). */
   isSaved: boolean;
 }
 
@@ -137,12 +140,19 @@ export function serializeRecipe(row: RecipeRow, viewer: RecipeViewer): Recipe {
     owner: { username: String(row.owner?.username ?? '') },
     isOwner,
     isSaved: viewer.isSaved,
+    copiedFrom: copiedFromOf(row),
   };
+}
+
+/** Credit of a copy: the recipe it was copied from and its author, as copied then. */
+export function copiedFromOf(row: RecipeRow): Recipe['copiedFrom'] {
+  if (typeof row.copiedFromUid !== 'string' || row.copiedFromUid === '') return null;
+  return { recipeUid: row.copiedFromUid, authorName: String(row.copiedFromAuthor ?? '') };
 }
 
 /** A recipe as its owner sees it: the form the change feed and the writes return. */
 export function serializeOwnRecipe(row: SyncedRow): Recipe {
   const recipe = row as RecipeRow;
-  // Nobody saves their own recipes (docs/API_SPECIFICATION.md §6).
+  // Nobody copies their own recipes (docs/API_SPECIFICATION.md §6).
   return serializeRecipe(recipe, { userId: recipe.owner?.id ?? -1, isSaved: false });
 }

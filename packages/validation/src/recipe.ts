@@ -118,4 +118,18 @@ export const recipeSchema = syncedResourceSchema.extend({
   owner: z.object({ username: z.string() }),
   isOwner: z.boolean(),
   isSaved: z.boolean(),
+  /**
+   * Set when the recipe is a copy saved from someone else's public recipe:
+   * the original's uid and its author's username, both copied at saving time.
+   * The copy belongs to whoever saved it and is independent of the original.
+   */
+  copiedFrom: z.object({ recipeUid: uidSchema, authorName: z.string() }).nullable().default(null),
+});
+
+/**
+ * Body of POST /recipes/:sourceUid/copies: saves a copy of a public recipe of
+ * another user as a new recipe of one's own, with the client's `uid`.
+ */
+export const recipeCopySchema = z.object({
+  data: z.object({ uid: uidSchema }),
 });

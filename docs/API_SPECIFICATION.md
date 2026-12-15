@@ -259,7 +259,8 @@ Implementado en la Fase 2; `GET /recipes/public`, en la Fase 3. Esquemas en `pac
   "image": { "url": "…", "thumbnailUrl": "…", "width": 1200, "height": 1200 },   // o null
   "owner": { "username": "gabriel" },
   "isOwner": true,
-  "isSaved": false
+  "isSaved": false,
+  "copiedFrom": null                       // o { "recipeUid": "…", "authorName": "ana" } en una copia (§6)
 }
 ```
 
@@ -270,7 +271,8 @@ Es exactamente `recipeSchema`. Reglas de la respuesta:
 - `ingredientName`, `unitName` y `unitNamePlural` son los nombres actuales del ingrediente y la unidad referenciados (globales o personalizados del dueño), no una copia: renombrar un personalizado cambia lo que devuelven sus recetas sin cambiar la `version` de estas.
 - `storeUid` y `storeName` van en `null` cuando la línea no tiene tienda, **cuando la tienda fue eliminada** (la receta no cambia de versión por ello) y **siempre que quien lee no es el dueño**: las tiendas son privadas de cada usuario.
 - `owner` contiene solo `username`. `isOwner` indica si quien lee es el dueño.
-- `isSaved`: si quien lee tiene un enlace vivo de guardada hacia la receta (§6). La consulta vive en un único punto (`apps/backend/src/recipes/saved.ts`). En recetas propias siempre es `false`.
+- `isSaved`: si quien lee tiene una **copia viva** de la receta (una receta suya con `copiedFrom.recipeUid` igual a esta, §6), o un enlace de guardada vivo que la conversión de arranque todavía no alcanzó. El cliente lo usa para mostrar "Ver mi copia" en lugar de "Guardar". La consulta vive en un único punto (`apps/backend/src/recipes/saved.ts`). En recetas propias siempre es `false`.
+- `copiedFrom`: `null`, o el crédito de una copia: el `uid` de la receta copiada y el `username` de su autor, **copiados al guardar** (no es una relación viva: no cambia si el autor edita o elimina la suya). Lo pone solo el servidor; `PUT /recipes/:uid` lo conserva e ignora lo que mande el cliente. Si la copia se hace pública, quien la lea ve el crédito.
 - `mealTypes` se devuelve en el orden del catálogo, no en el que se envió.
 - `image.url` y `image.thumbnailUrl` son URL absolutas (ver "Imagen").
 
@@ -284,6 +286,7 @@ Es exactamente `recipeSchema`. Reglas de la respuesta:
 | `PUT /recipes/:uid/image` | Sube o reemplaza la imagen. `200 { data: receta }` | Igual que `PUT` |
 | `DELETE /recipes/:uid/image` | Quita la imagen. `200 { data: receta }` | Igual que `PUT` |
 | `GET /recipes/public` | Búsqueda global de recetas públicas. `200 { data: [resumen…], meta }` | Autenticado |
+| `POST /recipes/:uid/copies` | Guarda una copia propia de la receta pública ajena `:uid` (§6). `201`/`200 { data: receta }` | Autenticado. Receta privada, eliminada o inexistente: `404`; propia: `422` |
 
 Las recetas propias no tienen endpoint de listado: llegan por el feed de cambios (`entity: "recipe"`, con la receta completa en `record`) y se filtran en local. El feed solo trae recetas del propio usuario.
 
@@ -395,9 +398,51 @@ Un valor fuera de regla (clave desconocida, mínimo mayor que el máximo, `pageS
 - Una página se arma con un número fijo de consultas, sea cual sea su tamaño: el conteo, los ids de la página, las filas, las de cada relación (dueño, tipos de comida, imagen) y una para los enlaces de guardada del usuario. Nunca una por receta.
 - Límite: 60 por minuto por usuario (§10).
 
-## 6. Recetas guardadas
+## 6. Recetas guardadas (copias)
 
-Implementado en la Fase 3. Esquemas en `packages/validation/src/public-recipe.ts`. Una guardada es un **enlace** entre el usuario y una receta pública ajena; es un recurso sincronizable (patrón de §1) y llega por el feed de cambios (`entity: "saved-recipe"`). La receta en sí no viaja en el feed de quien la guarda: su copia local se refresca con `POST /saved-recipes/check`.
+Desde el 14 dic 2026, **guardar la receta pública de otra persona crea una copia propia** (`recipes/copy.ts`). La copia es una receta normal de quien la guarda: privada, editable, eliminable, se puede hacer pública y llega por el feed (`entity: "recipe"`). Ya no importa si el autor edita, oculta o elimina la suya.
+
+### `POST /recipes/:uid/copies`
+
+```jsonc
+// Cabecera Idempotency-Key obligatoria (400 si falta). Body (recipeCopySchema):
+{ "data": { "uid": "<uid nuevo de la copia, generado por el cliente>" } }
+
+// 201: la copia, con la forma de §5
+{ "data": { "uid": "<uid enviado>", "version": 1, "visibility": "private", "isOwner": true, "isSaved": false,
+            "copiedFrom": { "recipeUid": "<:uid>", "authorName": "ana" }, /* …resto de la receta… */ } }
+```
+
+Qué se copia:
+
+- Todo (nombre, raciones, tipos de comida, duración, dificultad, costo, ingredientes con sus cantidades tal como se escribieron, pasos) **excepto "Dónde comprar"**: `storeUid` queda en `null` en todos los ingredientes (las tiendas son privadas del autor).
+- `visibility` siempre `private`.
+- **La imagen se duplica** como archivo propio (con su miniatura y su copia reducida): si el autor la cambia, la quita o la purga se lleva, la copia conserva la suya. Si el archivo original no se puede leer del almacenamiento, la copia se hace sin imagen (queda un aviso en el log).
+- **Ingredientes y unidades**: los del catálogo global se referencian igual. Un personalizado del autor no se puede referenciar (es privado); para cada uno la copia usa, en este orden: el global en que la moderación lo fusionó, el global con ese nombre, un personalizado vivo de quien guarda con el mismo nombre normalizado (la regla de duplicados de §3) o, si no hay, **uno nuevo de quien guarda** con ese nombre (versión 1, su número de secuencia y su entrada en el feed, antes que la receta).
+- `copiedFrom` = `{ recipeUid: <:uid>, authorName: <username del autor> }`. Una copia de una copia guarda la receta que se copió y su autor inmediato.
+
+Reglas, dentro de una transacción con el bloqueo de quien guarda:
+
+| Situación | Resultado |
+|---|---|
+| `:uid` no es un UUID | `404 NOT_FOUND` |
+| La receta no existe, está eliminada o es privada (de otro usuario) | `404 NOT_FOUND`, idéntico en los tres casos; no se escribe nada |
+| La receta es propia (pública o privada) | `422 VALIDATION_ERROR` con `details: [{ path: "sourceUid", … }]`, "No puedes guardar una receta tuya." (no filtra nada: es del propio usuario; mismo criterio que tenía `PUT /saved-recipes`) |
+| `data.uid` ausente o no es UUID | `422 VALIDATION_ERROR` con `path` `uid` (`data` si falta el objeto) |
+| El `uid` ya es **esta misma copia** (reintento, con la misma u otra `Idempotency-Key`) | `200` con la copia como está, sin escribir |
+| El `uid` es otra receta propia | `409 VERSION_CONFLICT` con esa receta en `details.current` (§1) |
+| El `uid` es una receta de otro usuario | `404` (privada) o `403` (pública viva), como `PUT /recipes/:uid` |
+| El usuario ya tiene **otra** copia viva de esa receta (otro dispositivo, o un `uid` nuevo tras perder la respuesta) | `200` con la copia existente y `meta: { "resolvedTo": "existing", "existingUid": "…" }`; no se escribe nada. Dos peticiones simultáneas crean una sola copia (índice único, DATABASE.md §5) |
+
+Límite: el de escrituras sincronizables (§10). La copia aparece en el feed de quien guarda, nunca en el del autor. Después de guardar, `isSaved` de la receta original es `true` para ese usuario hasta que elimine su copia; eliminada, puede volver a guardarla (copia nueva, `uid` nuevo).
+
+**Planes.** Si un plan recibe el `uid` de una receta ajena de la que el usuario tiene una copia viva, la comida se guarda apuntando a **la copia** (su `uid` y su nombre); así sigue funcionando una escritura encolada por un cliente que aún conocía el original.
+
+### Enlaces de guardada (heredado)
+
+Antes de las copias, guardar creaba un **enlace** `saved-recipe` hacia la receta ajena. Las rutas siguientes **se mantienen sin cambios** para los clientes anteriores a las copias (una pestaña o una app sin actualizar durante el despliegue): el cliente nuevo no las usa. Cada arranque del backend convierte los enlaces vivos en copias (DATABASE.md §6, "Recetas guardadas → copias"): crea la copia, reapunta los planes y las listas de ese usuario y elimina lógicamente el enlace, todo con su entrada en el feed. Un enlace creado después por un cliente viejo sigue valiendo (planes, `isSaved`) hasta el siguiente arranque, que lo convierte.
+
+Decisión: `PUT /saved-recipes` sigue creando un enlace en lugar de responder con una copia porque un cliente viejo guarda enlaces en su base local y no sabría qué hacer con una respuesta distinta; la conversión al arrancar evita que esos enlaces se queden.
 
 ```jsonc
 { "uid": "…", "version": 1, "updatedAt": "…", "deletedAt": null, "recipeUid": "…" }   // savedRecipeSchema
@@ -405,7 +450,7 @@ Implementado en la Fase 3. Esquemas en `packages/validation/src/public-recipe.ts
 
 | Método y ruta | Descripción |
 |---|---|
-| `PUT /saved-recipes/:uid` | `{ baseVersion, data: { recipeUid } }`. Guarda. `201`/`200 { data: enlace }` |
+| `PUT /saved-recipes/:uid` | `{ baseVersion, data: { recipeUid } }`. Guarda (enlace). `201`/`200 { data: enlace }` |
 | `DELETE /saved-recipes/:uid?baseVersion=N` | Quita de guardadas (borrado lógico del enlace). `204`. No afecta la receta original |
 | `POST /saved-recipes/check` | Refresca las copias locales de recetas ajenas |
 
@@ -535,7 +580,8 @@ Una lista son dos recursos sincronizables: la **cabecera** (`shopping-list`) y c
 ```jsonc
 // Cabecera: registro de `shopping-list` en el feed
 { "uid": "…", "version": 2, "updatedAt": "…", "deletedAt": null,
-  "planUid": "…", "generatedAt": "2026-12-10T10:00:00.000Z" }
+  "planUid": "…", "generatedAt": "2026-12-10T10:00:00.000Z",
+  "share": null }   // o { "token": "…", "createdAt": "…", "members": [ { "username": "ana" } ] } (ver "Lista compartida")
 
 // Producto: registro de `shopping-list-item` en el feed y respuesta del PATCH
 { "uid": "…", "version": 1, "updatedAt": "…", "deletedAt": null,
@@ -548,7 +594,9 @@ Una lista son dos recursos sincronizables: la **cabecera** (`shopping-list`) y c
   "excluded": false,                                // ya está en casa: no se compra
   "sources": [ { "recipeUid": "…", "recipeName": "Arroz rojo", "date": "2026-12-07",
                  "mealType": "comida", "quantityText": "1 1/2", "unitName": "Taza" } ],
-  "checked": false, "checkedAt": null, "sortOrder": 0 }
+  "checked": false, "checkedAt": null,
+  "checkedBy": null,                                // username de quien hizo la última marca
+  "sortOrder": 0 }
 
 // Respuesta de PUT /shopping-lists/:uid: la cabecera más sus productos vivos, por `sortOrder`
 { "uid": "…", "version": 2, /* …cabecera… */, "items": [ /* productos */ ] }
@@ -619,7 +667,51 @@ Marcar un producto **no cambia la versión de la lista** ni la hace aparecer en 
 
 Funciona igual para un producto `manual`. Un producto **excluido también se puede marcar**: el servidor no lo impide y la marca no cambia `excluded` (el `PATCH` no toca `origin` ni `excluded`). El cliente no ofrece la casilla en un producto excluido; si una marca llega igual (p. ej. hecha en otro dispositivo antes de que se excluyera), se guarda y se muestra en cuanto el producto vuelva a incluirse. Rechazarla no aportaría nada y rompería la regla de que la marca más reciente gana sin depender del orden de llegada.
 
+**`checkedBy`** es el `username` de quien hizo la marca vigente (la del `checkedAt` más reciente), sea el dueño o un miembro de la lista compartida; también al desmarcar. El `PATCH` lo pone siempre (es quien marca). En `PUT /shopping-lists/:uid` se conserva el guardado salvo que la marca enviada gane **y** cambie `checked`; entonces es el dueño. Un producto nuevo que llega marcado lo marca el dueño. `null` si nadie lo ha marcado (o en filas anteriores al campo).
+
 **Eliminar el plan** (`DELETE /pantry-plans/:uid`) elimina lógicamente, en la misma transacción, su lista y cada producto vivo de ella. Cada uno toma su número de secuencia y viaja en el feed como borrado (`record: null`), además del propio plan. Los productos que una regeneración ya había eliminado no se vuelven a tocar.
+
+### Lista compartida
+
+Implementado el 14 dic 2026 (`apps/backend/src/shopping/share.ts`; pruebas en `tests/api/shared-lists.test.ts`). Esquemas en `packages/validation/src/shared-list.ts`. El dueño comparte la lista (por WhatsApp) con un enlace `SHARED_LIST_PATH?t=<token>`; quien lo abre **con sesión** se vuelve **miembro**: ve la lista y marca productos, nada más.
+
+| Método y ruta | Quién | Descripción |
+|---|---|---|
+| `PUT /shopping-lists/:uid/share` | Dueño | Crea el enlace: `201 { data: { token, createdAt, members: [] } }`. Si ya existe: `200` con el mismo, sin escribir |
+| `DELETE /shopping-lists/:uid/share` | Dueño | Revoca el enlace **y elimina a todos los miembros**. `204`. Sin enlace: `204` sin cambios |
+| `GET /shared-lists/:token` | Cualquier usuario con sesión | Lee la lista (`sharedListSchema`). La primera visita de alguien que no es el dueño lo hace miembro |
+| `PATCH /shared-lists/:token/items/:itemUid` | Dueño o miembro | `{ data: { checked, checkedAt } }` (`sharedListItemCheckSchema`). `200 { data: producto }` (`sharedListItemSchema`) |
+| `GET /shared-lists` | Cualquier usuario con sesión | Las listas compartidas **conmigo** (`sharedListsIndexSchema`) |
+
+Todas exigen sesión (`401` sin ella). Las dos rutas del dueño aceptan `Idempotency-Key` opcional (son idempotentes por sí mismas) y cuentan como escrituras sincronizables.
+
+**El enlace.** `token` son 32 bytes aleatorios (`crypto.randomBytes`) en base64url, 43 caracteres. Crearlo y revocarlo son una versión nueva de la cabecera de la lista (`version + 1` y un `changeSeq` del dueño), así que `share` llega por el feed a los otros dispositivos del dueño. `share` solo sale en respuestas y en el feed **del dueño**: nunca en el de un miembro ni en la lectura compartida. `PUT /shopping-lists/:uid` (regenerar) no lo toca. Eliminar el plan elimina la lista, su enlace y sus miembros. Revocar y volver a compartir da un token nuevo, sin miembros: el anterior deja de funcionar al instante.
+
+> El `PUT /share` responde solo `share`, no la cabecera: tras compartir o revocar, el cliente debe tomar la nueva `version` de la cabecera del feed antes de regenerar la lista; si no, ese `PUT` responde `409 VERSION_CONFLICT` con la cabecera actual.
+
+**`GET /shared-lists/:token`**
+
+```jsonc
+{ "data": { "planName": "Semana del 7 dic", "startDate": "2026-12-07", "endDate": "2026-12-13",
+            "ownerName": "gabriel", "isOwner": false, "generatedAt": "…",
+            "items": [ { "uid": "…", "ingredientName": "Arroz", "quantity": { "num": 3, "den": 2 },
+                         "unitUid": "…", "unitName": "Taza", "storeName": null, "origin": "recipes",
+                         "checked": true, "checkedAt": "…", "checkedBy": "ana", "sortOrder": 0 } ] } }
+```
+
+- Solo los productos **no excluidos**, vivos, por `sortOrder`. Sin orígenes de recetas, sin `uid` del plan, de la lista ni del dueño, sin identificadores de ingredientes ni tiendas. Sí lleva `unitUid`, la unidad del producto (del catálogo o personalizada del dueño), para que el cliente pueda agrupar o convertir; no revela nada más del dueño.
+- `isOwner: true` cuando lo abre el dueño, que **no** se vuelve miembro.
+- La primera visita de otro usuario lo hace miembro (una sola vez: el índice único y el bloqueo del dueño lo garantizan aunque lleguen visitas simultáneas) y es una versión nueva de la cabecera del dueño (`share.members` cambia). Las visitas siguientes no escriben.
+- Token mal formado, desconocido, revocado, o de una lista o plan eliminados: `404 NOT_FOUND` idéntico.
+- Cabeceras `Cache-Control: no-store` y `X-Robots-Tag: noindex` (también en `GET /shared-lists` y en el `PATCH`).
+
+**`PATCH /shared-lists/:token/items/:itemUid`** — la misma regla que `PATCH /shopping-list-items/:uid`: se aplica solo si `checkedAt` es posterior al guardado (o no había); si no, `200` con el producto como está, sin escribir. La marca registra `checkedBy` = quien marca. El producto toma `version + 1` y un `changeSeq` **del dueño**, así que llega por el feed a sus dispositivos. `Idempotency-Key` es opcional: si coincide con la última escritura del producto responde sin escribir. `404` idéntico para: token inválido o revocado, un usuario con sesión que no es dueño ni miembro (no abrió el enlace, o el dueño revocó), un producto de otra lista, excluido o eliminado. `422` si el cuerpo no cumple el esquema.
+
+**`GET /shared-lists`** — las listas donde soy miembro, con enlace activo y plan vivo, la membresía más reciente primero: `{ token, planName, startDate, endDate, ownerName, total, checked }`. `total` y `checked` cuentan los productos vivos no excluidos. La lista propia no aparece.
+
+**Qué no puede hacer un miembro.** Compartir ni revocar, regenerar la lista, editar cantidades, excluir, agregar productos, marcar por `PATCH /shopping-list-items/:uid` ni ver el plan u otros datos del dueño: todas esas rutas le responden `404`, como a cualquier usuario ajeno. Los miembros no se sincronizan: **ningún registro del dueño entra en el feed de un miembro**.
+
+**Almacenamiento del token.** Se guarda en la cabecera de la lista (los dispositivos del dueño lo reciben por el feed) junto con su SHA-256; la búsqueda es por el hash (índice único) y, encontrada la fila, el token se compara en tiempo constante. Nunca se busca por el token en claro.
 
 ## 8. Sincronización
 
@@ -643,7 +735,7 @@ Funciona igual para un producto `manual`. Un producto **excluido también se pue
 }
 ```
 
-- Incluye solo registros del usuario: `recipe`, `store`, `ingredient` y `unit` personalizados, `saved-recipe`, `pantry-plan`, `shopping-list`, `shopping-list-item`. **Todas existen ya** (el `record` de `saved-recipe` es el enlace `{ …, recipeUid }`, no la receta; el de `pantry-plan` es el plan completo con sus comidas; el de `shopping-list` es la cabecera, sin productos; cada producto es su propia entrada `shopping-list-item` con `listUid`). Una entidad nueva se agrega al feed registrándola en `apps/backend/src/sync/entities`. Las entradas globales del catálogo nunca salen en el feed: van por `GET /catalog`.
+- Incluye solo registros del usuario: `recipe`, `store`, `ingredient` y `unit` personalizados, `saved-recipe`, `pantry-plan`, `shopping-list`, `shopping-list-item`. **Todas existen ya** (el `record` de `saved-recipe` es el enlace `{ …, recipeUid }`, no la receta; el de `pantry-plan` es el plan completo con sus comidas; el de `shopping-list` es la cabecera, sin productos; cada producto es su propia entrada `shopping-list-item` con `listUid`). Una entidad nueva se agrega al feed registrándola en `apps/backend/src/sync/entities`. Las entradas globales del catálogo nunca salen en el feed: van por `GET /catalog`. Tampoco salen las membresías de listas compartidas: un miembro no recibe ningún registro del dueño, y el dueño ve a sus miembros en `share.members` de la cabecera de la lista.
 - Una página de 200 recetas se arma con un número fijo de consultas (una por relación, no una por receta).
 - Ordenado por `changeSeq` ascendente. Un registro modificado varias veces aparece una vez, con su estado actual y su último `changeSeq`.
 - El orden es el de la última escritura de cada registro, no el de dependencia: un producto que no cambió en la última regeneración sale **antes** que la cabecera de su lista, y una lista puede salir antes que su plan. El cliente no debe suponer que el padre ya llegó.
@@ -681,10 +773,11 @@ Funciona igual para un producto `manual`. Un producto **excluido también se pue
 | Grupo | Límite | Estado |
 |---|---|---|
 | `POST /auth/local`, `/auth/local/register`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/change-password` | 10 por 15 min, por IP y por ruta (cada ruta lleva su cuenta) | Implementado |
-| Escrituras sincronizables (`PUT` y `DELETE` de recursos, y `PATCH /shopping-list-items/:uid`) | 300 por minuto por usuario (permite vaciar una cola acumulada) | Implementado |
+| Escrituras sincronizables (`PUT` y `DELETE` de recursos, `PATCH /shopping-list-items/:uid`, `PATCH /shared-lists/:token/items/:itemUid`, `POST /recipes/:uid/copies`) | 300 por minuto por usuario (permite vaciar una cola acumulada) | Implementado |
 | Tamaño del body JSON | 1 MB (`413`) | Implementado |
 | `GET /recipes/public` | 60 por minuto por usuario | Implementado |
 | `POST /saved-recipes/check` | 60 por minuto por usuario, con contador propio (no comparte el de la búsqueda) | Implementado |
+| `GET /shared-lists` y `GET /shared-lists/:token` | 60 por minuto por usuario (`SEARCH_RATE_LIMIT_*`), con contador propio. `PATCH /shared-lists/…`, `POST /recipes/:uid/copies` y `PUT`/`DELETE /shopping-lists/:uid/share` cuentan como escrituras sincronizables | Implementado |
 | Subida de imágenes (`PUT /recipes/:uid/image`) | 30 por hora por usuario. `DELETE /recipes/:uid/image` cuenta como escritura sincronizable | Implementado |
 | Tamaño de un cuerpo `multipart` | 5 MB (`413 FILE_TOO_LARGE`) | Implementado |
 
@@ -698,10 +791,11 @@ Funciona igual para un producto `manual`. Un producto **excluido también se pue
 
 | Recurso | Dueño | Otro usuario autenticado | Sin autenticar |
 |---|---|---|---|
-| Receta privada | Leer, editar, eliminar, cambiar imagen | `404` | `401` |
-| Receta pública | Leer, editar, eliminar, cambiar imagen | Leer, guardar. Editar, eliminar o cambiar la imagen: `403` | `401` |
+| Receta privada | Leer, editar, eliminar, cambiar imagen | `404` (también al copiarla) | `401` |
+| Receta pública | Leer, editar, eliminar, cambiar imagen. Copiarla: `422` | Leer, guardar (copiar). Editar, eliminar o cambiar la imagen: `403` | `401` |
 | Receta eliminada | `404` al leer y en los endpoints de imagen; `PUT` responde `409 VERSION_CONFLICT` y `DELETE` `204` (§1) | `404` | `401` |
 | Tiendas, planes, guardadas, personalizados | Todo | `404` | `401` |
+| Lista compartida (`/shared-lists`) | Leer (`isOwner: true`), marcar, compartir y revocar | Con el enlace: se vuelve miembro, lee y marca. Sin haberlo abierto, o revocado: `404`. Compartir, revocar, regenerar, `PATCH /shopping-list-items`: `404` | `401` |
 | Listas de compras y sus productos | Guardar, regenerar, marcar | `404` en `PUT` y `PATCH`. Su plan como `planUid` de una lista propia: `422` igual al de un plan inexistente. Su `uid` de producto dentro de una lista propia: `422` igual al de un producto de otra lista propia | `401` |
 | Catálogo global | Leer | Leer | `401` |
 | Moderación (§12) | Solo administradores del panel con rol Super Admin; un token de usuario responde `401` | | `401` |

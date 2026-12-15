@@ -1,24 +1,8 @@
 import type { PublicRecipesQueryParams } from '@despensa/shared';
-import type {
-  ApiItem,
-  PublicRecipesPage,
-  Recipe,
-  SavedRecipesCheckResponse,
-} from '@despensa/types';
-import {
-  SAVED_RECIPES_CHECK_MAX,
-  publicRecipesPageSchema,
-  recipeSchema,
-  savedRecipesCheckResponseSchema,
-} from '@despensa/validation';
+import type { ApiItem, PublicRecipesPage, Recipe } from '@despensa/types';
+import { publicRecipesPageSchema, recipeSchema } from '@despensa/validation';
 import type { ApiClient } from './client';
 import { ApiError } from './errors';
-
-export interface SavedRecipeCheckItem {
-  recipeUid: string;
-  /** Version of the copy this device holds; 0 asks for the recipe unconditionally. */
-  version: number;
-}
 
 function unexpected(what: string): ApiError {
   return new ApiError({
@@ -30,9 +14,9 @@ function unexpected(what: string): ApiError {
 
 /**
  * The explicitly remote part of recipes (API_SPECIFICATION §5 and §6): the
- * public search, the detail of a recipe of somebody else and the refresh of
- * saved copies. Every answer is checked against the shared schemas before it
- * reaches a screen or the local database.
+ * public search, the detail of a recipe of somebody else and saving a copy of
+ * one. Every answer is checked against the shared schemas before it reaches a
+ * screen or the local database.
  */
 export class PublicRecipesApi {
   constructor(private readonly client: ApiClient) {}
@@ -60,18 +44,19 @@ export class PublicRecipesApi {
     return parsed.data;
   }
 
-  /** POST /saved-recipes/check, in as many requests as the limit per request needs. */
-  async checkSaved(items: readonly SavedRecipeCheckItem[]): Promise<SavedRecipesCheckResponse> {
-    const result: SavedRecipesCheckResponse = { updated: [], unavailable: [] };
-    for (let start = 0; start < items.length; start += SAVED_RECIPES_CHECK_MAX) {
-      const response = await this.client.request<ApiItem<unknown>>('POST', '/saved-recipes/check', {
-        body: { items: items.slice(start, start + SAVED_RECIPES_CHECK_MAX) },
-      });
-      const parsed = savedRecipesCheckResponseSchema.safeParse(response?.data);
-      if (!parsed.success) throw unexpected('POST /saved-recipes/check');
-      result.updated.push(...parsed.data.updated);
-      result.unavailable.push(...parsed.data.unavailable);
-    }
-    return result;
+  /**
+   * POST /recipes/:sourceUid/copies: saves a copy of a public recipe of
+   * somebody else as a new recipe of the user's own, with uid `uid`. Repeating
+   * it with the same `idempotencyKey` answers the same copy.
+   */
+  async copy(sourceUid: string, uid: string, idempotencyKey: string): Promise<Recipe> {
+    const response = await this.client.request<ApiItem<unknown>>(
+      'POST',
+      `/recipes/${encodeURIComponent(sourceUid)}/copies`,
+      { body: { data: { uid } }, idempotencyKey },
+    );
+    const parsed = recipeSchema.safeParse(response?.data);
+    if (!parsed.success) throw unexpected('POST /recipes/:uid/copies');
+    return parsed.data;
   }
 }

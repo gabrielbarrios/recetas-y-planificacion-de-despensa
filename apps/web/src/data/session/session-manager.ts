@@ -18,20 +18,22 @@ import type { AuthApi } from '../api/auth-api';
 import type { ApiClient } from '../api/client';
 import { isApiError, isNetworkError } from '../api/errors';
 import { PublicRecipesApi } from '../api/public-recipes-api';
+import { SharedListsApi } from '../api/shared-lists-api';
 import { CatalogService } from '../catalog/catalog-service';
 import { ThumbnailCache } from '../images/thumbnail-cache';
+import { purgeLegacySavedRecipes } from '../local/legacy-saved-recipes';
+import { RecipeCopies } from '../recipes/recipe-copies';
 import { IngredientsRepository } from '../repositories/ingredients-repository';
 import { PlanDraftsRepository } from '../repositories/plan-drafts-repository';
 import { PlansRepository } from '../repositories/plans-repository';
 import { ShoppingListsRepository } from '../repositories/shopping-lists-repository';
 import { RecipesRepository } from '../repositories/recipes-repository';
-import { SavedRecipesRepository } from '../repositories/saved-recipes-repository';
 import { StoresRepository } from '../repositories/stores-repository';
 import { UnitsRepository } from '../repositories/units-repository';
 import { PublicRecipeSearch } from '../search/public-recipe-search';
+import { ListSharing } from '../shopping/list-sharing';
 import { ConflictResolver } from '../sync/conflicts';
 import { createHttpSyncTransport } from '../sync/http-transport';
-import { SavedRecipesRefresher } from '../sync/saved-recipes-refresh';
 import { SyncController } from '../sync/sync-controller';
 
 /** Everything that exists only while an account is open on this device. */
@@ -41,7 +43,7 @@ export interface Workspace {
   sync: SyncController;
   /** Conflicts with other devices waiting for the user, and how each is settled. */
   conflicts: ConflictResolver;
-  /** Pictures of own and saved recipes kept for offline use. */
+  /** Pictures of the user's recipes kept for offline use. */
   thumbnails: ThumbnailCache;
   stores: StoresRepository;
   ingredients: IngredientsRepository;
@@ -53,8 +55,12 @@ export interface Workspace {
   shoppingLists: ShoppingListsRepository;
   /** The plan being put together in "Nuevo plan"; local only. */
   planDrafts: PlanDraftsRepository;
-  /** Recipes of other people the user saved, with their copies. */
-  savedRecipes: SavedRecipesRepository;
+  /** "Guardar receta": copies of other people's public recipes, made by the server. */
+  recipeCopies: RecipeCopies;
+  /** Creating and revoking the link of a shopping list. */
+  listSharing: ListSharing;
+  /** Lists other people shared with the user, read from the server (online only). */
+  sharedLists: SharedListsApi;
   /** Remote reads of public recipes (Buscar and the detail of a recipe of somebody else). */
   publicRecipes: PublicRecipesApi;
   /** State of the Buscar section; lives as long as the account is open. */
@@ -258,8 +264,6 @@ export class SessionManager {
     });
     const catalog = new CatalogService({ store, api });
     const publicRecipes = new PublicRecipesApi(api);
-    // Assigned right below; the controller only calls it after a cycle.
-    let savedRefresher: SavedRecipesRefresher | null = null;
     const thumbnails = new ThumbnailCache({ store });
     const sync = new SyncController({
       store,
@@ -271,23 +275,13 @@ export class SessionManager {
       afterCycle: () => {
         // Covers the app that was opened offline and the 15-day refresh.
         void catalog.refreshQuietly();
-        // Recipes of others do not travel in the feed, and nothing in it says
-        // that one stopped being public: ask on every sync (API_SPECIFICATION §6).
-        // Then the pictures of everything the device now lists, for offline
-        // use; what is no longer needed is cleaned up in the same pass.
-        void (savedRefresher?.refresh() ?? Promise.resolve())
-          .then(() => thumbnails.refresh())
-          // Best effort: both are tried again after the next cycle.
-          .catch(() => undefined);
+        // The pictures of everything the device now lists, for offline use;
+        // what is no longer needed is cleaned up in the same pass.
+        // Best effort: tried again after the next cycle.
+        void thumbnails.refresh().catch(() => undefined);
       },
     });
     const shared = { store, onLocalChange: sync.notifyLocalChange };
-    const savedRecipes = new SavedRecipesRepository(shared);
-    savedRefresher = new SavedRecipesRefresher({
-      store,
-      api: publicRecipes,
-      repository: savedRecipes,
-    });
     const publicSearch = new PublicRecipeSearch({ api: publicRecipes, store });
     const stores = new StoresRepository(shared);
     const ingredients = new IngredientsRepository(shared);
@@ -302,8 +296,18 @@ export class SessionManager {
     shoppingLists = new ShoppingListsRepository({
       ...shared,
       catalog: { ingredients, units, stores },
+      username: user.username,
     });
     const plans = new PlansRepository({ ...shared, shoppingLists });
+    // Never rejects: the outcome is left to the sync indicator.
+    const requestSync = () => void sync.requestSync();
+    const recipeCopies = new RecipeCopies({ api: publicRecipes, recipes, requestSync });
+    const sharedLists = new SharedListsApi(api);
+    const listSharing = new ListSharing({
+      api: sharedLists,
+      shoppingLists,
+      requestSync,
+    });
     const planDrafts = new PlanDraftsRepository({ store });
     const conflicts = new ConflictResolver({
       store,
@@ -326,13 +330,18 @@ export class SessionManager {
       plans,
       shoppingLists,
       planDrafts,
-      savedRecipes,
+      recipeCopies,
+      listSharing,
+      sharedLists,
       publicRecipes,
       publicSearch,
       catalog,
     };
     this.workspace = workspace;
 
+    // Saved recipes of the old model leave the device before anything reads it.
+    await purgeLegacySavedRecipes(store);
+    if (this.workspace !== workspace) return;
     // The bundled catalog first: recipes can be written before any answer
     // from the server. Signing in always asks for the current one.
     await catalog.seed();
