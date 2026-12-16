@@ -558,6 +558,129 @@ describe('NewPlanScreen', () => {
       expect(await draftNow()).toMatchObject({ mealsFor: { startDate: today, endDate: today } });
     });
 
+    it('a day can get more than one complemento, each with its own name and actions', async () => {
+      await addRecipe(ws, 'Sopa');
+      await addRecipe(ws, 'Salsa', ['complemento']);
+      await addRecipe(ws, 'Arroz', ['complemento']);
+      show();
+      await configure('Un día', ['Cena', 'Complemento']);
+      await screen.findByRole('heading', { name: 'Revisa tu plan' });
+      // One complemento a day from the generation: no number while it is the only one.
+      const single = slot(`Complemento del ${day}`);
+      const first = within(single).getByRole('link').textContent as string;
+
+      await user.click(screen.getByRole('button', { name: `Agregar comida al ${day}` }));
+      const dialog = await screen.findByRole('dialog', { name: `Agregar comida al ${day}` });
+      // "Complemento" is offered again although the day has one; "Cena" is not.
+      const options = within(within(dialog).getByRole('list', { name: 'Tipos de comida' }))
+        .getAllByRole('button')
+        .map((button) => button.textContent);
+      expect(options).toContain('Complemento');
+      expect(options).not.toContain('Cena');
+      await user.click(within(dialog).getByRole('button', { name: 'Complemento' }));
+
+      const second = await screen.findByRole('group', { name: `Complemento 2 del ${day}` });
+      const one = slot(`Complemento 1 del ${day}`);
+      expect(within(one).getByRole('link', { name: first })).toBeInTheDocument();
+      // The other recipe: it prefers one the plan does not use yet.
+      const other = first === 'Salsa' ? 'Arroz' : 'Salsa';
+      expect(within(second).getByRole('link', { name: other })).toBeInTheDocument();
+      expect(
+        screen.getByText(`Se agregó Complemento 2 del ${day} con ${other}`),
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(
+          within(second).getByRole('button', {
+            name: `Buscar receta para Complemento 2 del ${day}`,
+          }),
+        ).toHaveFocus(),
+      );
+      for (const [group, n] of [
+        [one, 1],
+        [second, 2],
+      ] as const) {
+        expect(
+          within(group).getByRole('button', {
+            name: `Generar otra receta para Complemento ${n} del ${day}`,
+          }),
+        ).toBeInTheDocument();
+        expect(
+          within(group).getByRole('button', { name: `Quitar complemento ${n} del ${day}` }),
+        ).toBeEnabled();
+      }
+      await waitFor(async () => {
+        const draft = await draftNow();
+        expect(draft?.config.mealTypes).toEqual(['cena', 'complemento']);
+        expect(draft?.meals?.map((meal) => `${meal.mealType}#${meal.seq ?? 0}`)).toEqual([
+          'cena#0',
+          'complemento#0',
+          'complemento#1',
+        ]);
+      });
+
+      // Removing the first one: the other keeps its seq and its plain name again.
+      await user.click(
+        within(one).getByRole('button', { name: `Quitar complemento 1 del ${day}` }),
+      );
+      const left = await screen.findByRole('group', { name: `Complemento del ${day}` });
+      expect(within(left).getByRole('link', { name: other })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: `Agregar comida al ${day}` })).toHaveFocus(),
+      );
+      await waitFor(async () =>
+        expect(
+          (await draftNow())?.meals?.map((meal) => `${meal.mealType}#${meal.seq ?? 0}`),
+        ).toEqual(['cena#0', 'complemento#1']),
+      );
+
+      // "Deshacer" puts it back in its place.
+      const toast = (await screen.findByText(`Se quitó complemento 1 del ${day}`)).closest(
+        '[role="alertdialog"]',
+      ) as HTMLElement;
+      await user.click(within(toast).getByRole('button', { name: 'Deshacer' }));
+      const back = await screen.findByRole('group', { name: `Complemento 1 del ${day}` });
+      expect(within(back).getByRole('link', { name: first })).toBeInTheDocument();
+      expect(
+        within(slot(`Complemento 2 del ${day}`)).getByRole('link', { name: other }),
+      ).toBeInTheDocument();
+      await waitFor(async () =>
+        expect(
+          (await draftNow())?.meals?.map((meal) => `${meal.mealType}#${meal.seq ?? 0}`),
+        ).toEqual(['cena#0', 'complemento#0', 'complemento#1']),
+      );
+    });
+
+    it('undo of a removed complemento whose place was taken puts it after the others', async () => {
+      await addRecipe(ws, 'Sopa');
+      await addRecipe(ws, 'Salsa', ['complemento']);
+      await addRecipe(ws, 'Arroz', ['complemento']);
+      show();
+      await configure('Un día', ['Cena', 'Complemento']);
+      await screen.findByRole('heading', { name: 'Revisa tu plan' });
+      const first = within(slot(`Complemento del ${day}`)).getByRole('link').textContent as string;
+
+      await user.click(screen.getByRole('button', { name: `Quitar complemento del ${day}` }));
+      const toast = (await screen.findByText(`Se quitó complemento del ${day}`)).closest(
+        '[role="alertdialog"]',
+      ) as HTMLElement;
+      // A new complemento takes seq 0 meanwhile.
+      await user.click(screen.getByRole('button', { name: `Agregar comida al ${day}` }));
+      await user.click(
+        within(await screen.findByRole('dialog')).getByRole('button', { name: 'Complemento' }),
+      );
+      await screen.findByRole('group', { name: `Complemento del ${day}` });
+      await user.click(within(toast).getByRole('button', { name: 'Deshacer' }));
+
+      const restored = await screen.findByRole('group', { name: `Complemento 2 del ${day}` });
+      expect(within(restored).getByRole('link', { name: first })).toBeInTheDocument();
+      expect(slot(`Complemento 1 del ${day}`)).toBeInTheDocument();
+      await waitFor(async () =>
+        expect(
+          (await draftNow())?.meals?.map((meal) => `${meal.mealType}#${meal.seq ?? 0}`),
+        ).toEqual(['cena#0', 'complemento#0', 'complemento#1']),
+      );
+    });
+
     it('wide screens: a missing slot is an "Agregar" cell, apart from "Sin receta"', async () => {
       vi.stubGlobal(
         'matchMedia',
@@ -604,6 +727,57 @@ describe('NewPlanScreen', () => {
         vi.unstubAllGlobals();
       }
     });
+  });
+
+  it('wide screens: several complementos of a day share their cell, numbered', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      (query: string) =>
+        ({
+          matches: query.includes('min-width'),
+          media: query,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }) as unknown as MediaQueryList,
+    );
+    try {
+      const day = formatDayName(today);
+      await addRecipe(ws, 'Sopa');
+      await addRecipe(ws, 'Salsa', ['complemento']);
+      await addRecipe(ws, 'Arroz', ['complemento']);
+      show();
+      await configure('Un día', ['Cena', 'Complemento']);
+      await screen.findByRole('heading', { name: 'Revisa tu plan' });
+      const table = screen.getByRole('table', { name: /^Plan del / });
+
+      await user.click(within(table).getByRole('button', { name: `Agregar comida al ${day}` }));
+      await user.click(
+        within(await screen.findByRole('dialog')).getByRole('button', { name: 'Complemento' }),
+      );
+
+      await within(table).findByRole('button', { name: `Quitar complemento 2 del ${day}` });
+      // Still one column per meal type: both complementos are in the same cell.
+      expect(
+        within(table)
+          .getAllByRole('columnheader')
+          .map((th) => th.textContent),
+      ).toEqual(['Día', 'Cena', 'Complemento']);
+      const cells = within(table).getAllByRole('cell');
+      expect(cells).toHaveLength(2);
+      const cell = cells[1] as HTMLElement;
+      expect(within(cell).getByText('Complemento 1')).toBeInTheDocument();
+      expect(within(cell).getByText('Complemento 2')).toBeInTheDocument();
+      expect(
+        within(cell).getByRole('button', { name: `Buscar receta para Complemento 1 del ${day}` }),
+      ).toBeInTheDocument();
+      expect(
+        within(cell).getByRole('button', {
+          name: `Generar otra receta para Complemento 2 del ${day}`,
+        }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   describe('step 4 · accept', () => {

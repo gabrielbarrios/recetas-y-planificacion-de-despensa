@@ -108,10 +108,11 @@ describe('PUT /pantry-plans/:uid', () => {
         {
           date: '2026-12-07',
           mealType: 'comida',
+          seq: 0,
           recipeUid: recipe.uid,
           recipeName: 'Pollo con arroz del plan',
         },
-        { date: '2026-12-08', mealType: 'cena', recipeUid: null, recipeName: null },
+        { date: '2026-12-08', mealType: 'cena', seq: 0, recipeUid: null, recipeName: null },
       ],
     });
   });
@@ -186,8 +187,14 @@ describe('PUT /pantry-plans/:uid', () => {
       endDate: '2026-12-08',
       mealTypes: ['comida', 'cena'],
       meals: [
-        { date: DAY, mealType: 'comida', recipeUid: null, recipeName: null },
-        { date: '2026-12-08', mealType: 'cena', recipeUid: second.uid, recipeName: second.name },
+        { date: DAY, mealType: 'comida', seq: 0, recipeUid: null, recipeName: null },
+        {
+          date: '2026-12-08',
+          mealType: 'cena',
+          seq: 0,
+          recipeUid: second.uid,
+          recipeName: second.name,
+        },
       ],
     });
     expect(await lastSeq(planner.jwt)).toBe(before + 1);
@@ -247,6 +254,20 @@ describe('validation of a plan', () => {
       'meals.1',
     ],
     [
+      'two complementos in the same slot',
+      {
+        mealTypes: ['comida', 'complemento'],
+        meals: [meal(DAY, 'complemento', null, 1), meal(DAY, 'complemento', null, 1)],
+      },
+      'meals.1',
+    ],
+    [
+      'a seq past the last complemento of the day',
+      { mealTypes: ['complemento'], meals: [meal(DAY, 'complemento', null, 5)] },
+      'meals.0.seq',
+    ],
+    ['a negative seq', { meals: [meal(DAY, 'comida', null, -1)] }, 'meals.0.seq'],
+    [
       'a recipe uid that is not a UUID',
       { meals: [meal(DAY, 'comida', 'receta')] },
       'meals.0.recipeUid',
@@ -285,6 +306,137 @@ describe('validation of a plan', () => {
     );
     expect(response.status).toBe(201);
     expect(response.body.data.endDate).toBe('2027-01-06');
+  });
+});
+
+describe('complementos: several slots of the same type in one day', () => {
+  it('round-trips three complementos of the same day with their seq, in order', async () => {
+    const [first, second, third] = await Promise.all([
+      createRecipe(planner.jwt, { name: 'Guacamole del plan', mealTypes: ['complemento'] }),
+      createRecipe(planner.jwt, { name: 'Arroz rojo del plan', mealTypes: ['complemento'] }),
+      createRecipe(planner.jwt, { name: 'Frijoles charros del plan', mealTypes: ['complemento'] }),
+    ]);
+    const response = await putPlan(
+      planner.jwt,
+      planData({
+        planType: 'custom',
+        endDate: '2026-12-08',
+        mealTypes: ['complemento', 'comida'],
+        meals: [
+          meal(DAY, 'complemento', third.uid, 2),
+          meal('2026-12-08', 'complemento', first.uid, 0),
+          meal(DAY, 'comida'),
+          meal(DAY, 'complemento', first.uid, 0),
+          meal(DAY, 'complemento', second.uid, 1),
+        ],
+      }),
+    );
+
+    expect(response.status).toBe(201);
+    const plan = response.body.data;
+    expect(() => planSchema.strict().parse(plan)).not.toThrow();
+    // Complemento sorts after every other meal type of the catalog.
+    expect(plan.mealTypes).toEqual(['comida', 'complemento']);
+    expect(plan.meals).toEqual([
+      { date: DAY, mealType: 'comida', seq: 0, recipeUid: null, recipeName: null },
+      { date: DAY, mealType: 'complemento', seq: 0, recipeUid: first.uid, recipeName: first.name },
+      {
+        date: DAY,
+        mealType: 'complemento',
+        seq: 1,
+        recipeUid: second.uid,
+        recipeName: second.name,
+      },
+      { date: DAY, mealType: 'complemento', seq: 2, recipeUid: third.uid, recipeName: third.name },
+      {
+        date: '2026-12-08',
+        mealType: 'complemento',
+        seq: 0,
+        recipeUid: first.uid,
+        recipeName: first.name,
+      },
+    ]);
+
+    // The change feed carries the same slots.
+    const plans = changesOf<Plan>((await allChanges(planner.jwt)).changes, 'pantry-plan');
+    expect(plans.find((change) => change.uid === response.uid)?.record).toEqual(plan);
+  });
+
+  it('a missing seq is 0, and the same recipe may fill several complementos', async () => {
+    const recipe = await createRecipe(planner.jwt, { mealTypes: ['complemento'] });
+    const response = await putPlan(
+      planner.jwt,
+      planData({
+        mealTypes: ['complemento'],
+        meals: [meal(DAY, 'complemento', recipe.uid), meal(DAY, 'complemento', recipe.uid, 1)],
+      }),
+    );
+
+    expect(response.status).toBe(201);
+    expect(response.body.data.meals.map((slot) => slot.seq)).toEqual([0, 1]);
+  });
+
+  it('refuses a seq above 0 on a meal type that goes once a day', async () => {
+    const before = await lastSeq(planner.jwt);
+    const response = await putPlan(
+      planner.jwt,
+      planData({ meals: [meal(DAY, 'comida'), meal(DAY, 'comida', null, 1)] }),
+    );
+
+    const error = expectError(response, 422, 'VALIDATION_ERROR');
+    expect(detailPaths(response)).toEqual(['meals.1.seq']);
+    expect(error.details).toContainEqual({
+      path: 'meals.1.seq',
+      message: 'Ese tipo de comida solo puede ir una vez por día.',
+    });
+    expect(await lastSeq(planner.jwt)).toBe(before);
+  });
+
+  it('an untouched complemento keeps its old name; moving it to another seq is a new assignment', async () => {
+    const user = await createUser('PlanComplemento');
+    const recipe = await createRecipe(cook.jwt, {
+      name: 'Salsa de antes',
+      visibility: 'public',
+      mealTypes: ['complemento'],
+    });
+    await saveRecipe(user.jwt, recipe.uid);
+    const base = { mealTypes: ['complemento'] };
+    const created = await putPlan(
+      user.jwt,
+      planData({ ...base, meals: [meal(DAY, 'complemento', recipe.uid, 1)] }),
+    );
+    expect(created.status).toBe(201);
+
+    await updateRecipe(cook.jwt, recipe, { name: 'Salsa secreta', visibility: 'private' });
+
+    // Same date, type and seq: accepted as it was.
+    const kept = await putPlan(
+      user.jwt,
+      planData({
+        ...base,
+        name: 'Plan con salsa',
+        meals: [meal(DAY, 'complemento'), meal(DAY, 'complemento', recipe.uid, 1)],
+      }),
+      { uid: created.uid, baseVersion: 1 },
+    );
+    expect(kept.status).toBe(200);
+    expect(kept.text).not.toContain('Salsa secreta');
+    expect(kept.body.data.meals[1]).toEqual({
+      date: DAY,
+      mealType: 'complemento',
+      seq: 1,
+      recipeUid: recipe.uid,
+      recipeName: 'Salsa de antes',
+    });
+
+    // The same recipe in seq 2 of that day was never in the plan: refused.
+    const moved = await putPlan(
+      user.jwt,
+      planData({ ...base, meals: [meal(DAY, 'complemento', recipe.uid, 2)] }),
+      { uid: created.uid, baseVersion: 2 },
+    );
+    expectError(moved, 422, 'REFERENCE_NOT_FOUND');
+    expect(detailPaths(moved)).toEqual(['meals.0.recipeUid']);
   });
 });
 
@@ -462,8 +614,14 @@ describe('recipes a plan may point at', () => {
 
     expect(response.status).toBe(201);
     expect(response.body.data.meals).toEqual([
-      { date: DAY, mealType: 'comida', recipeUid: mine.uid, recipeName: 'Nombre verdadero' },
-      { date: DAY, mealType: 'cena', recipeUid: null, recipeName: null },
+      {
+        date: DAY,
+        mealType: 'comida',
+        seq: 0,
+        recipeUid: mine.uid,
+        recipeName: 'Nombre verdadero',
+      },
+      { date: DAY, mealType: 'cena', seq: 0, recipeUid: null, recipeName: null },
     ]);
 
     // Nor on an update of a slot that stays as it is.
@@ -524,8 +682,14 @@ describe('a recipe of a plan is deleted or hidden', () => {
     expect(plans).toHaveLength(1);
     expect(plans[0]?.record).toEqual(created.body.data);
     expect(plans[0]?.record?.meals).toEqual([
-      { date: DAY, mealType: 'comida', recipeUid: theirs.uid, recipeName: 'Pozole del plan' },
-      { date: DAY, mealType: 'cena', recipeUid: own.uid, recipeName: 'Frijoles del plan' },
+      {
+        date: DAY,
+        mealType: 'comida',
+        seq: 0,
+        recipeUid: theirs.uid,
+        recipeName: 'Pozole del plan',
+      },
+      { date: DAY, mealType: 'cena', seq: 0, recipeUid: own.uid, recipeName: 'Frijoles del plan' },
     ]);
   });
 
@@ -575,11 +739,24 @@ describe('a recipe of a plan is deleted or hidden', () => {
     expect(edited.status).toBe(200);
     expect(edited.text).not.toContain('Birria secreta');
     expect(edited.body.data.meals).toEqual([
-      { date: DAY, mealType: 'comida', recipeUid: hiddenLater.uid, recipeName: 'Birria de antes' },
-      { date: DAY, mealType: 'cena', recipeUid: deletedLater.uid, recipeName: 'Flan de antes' },
+      {
+        date: DAY,
+        mealType: 'comida',
+        seq: 0,
+        recipeUid: hiddenLater.uid,
+        recipeName: 'Birria de antes',
+      },
+      {
+        date: DAY,
+        mealType: 'cena',
+        seq: 0,
+        recipeUid: deletedLater.uid,
+        recipeName: 'Flan de antes',
+      },
       {
         date: '2026-12-08',
         mealType: 'comida',
+        seq: 0,
         recipeUid: fresh.uid,
         recipeName: 'Ensalada nueva',
       },

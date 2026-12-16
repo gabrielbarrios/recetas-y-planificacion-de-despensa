@@ -15,7 +15,19 @@ export const PLAN_LIMITS = {
   weekDays: 7,
   /** Longest `custom` plan, both ends included. */
   maxDays: 31,
+  /** Most slots of a repeatable meal type on one day ("Complemento"). */
+  maxRepeatsPerDay: 5,
 } as const;
+
+/**
+ * Meal types a day may have more than once (USER_FLOWS §5): every other type
+ * is at most one slot per day. Repeated slots of a day are told apart by
+ * `seq` (0, 1, 2…; slots of other types always have seq 0).
+ */
+export const REPEATABLE_MEAL_TYPES: readonly string[] = ['complemento'];
+
+export const isRepeatableMealType = (mealType: string): boolean =>
+  REPEATABLE_MEAL_TYPES.includes(mealType);
 
 /** A calendar date without time or zone: `YYYY-MM-DD`. */
 export type PlanDate = string;

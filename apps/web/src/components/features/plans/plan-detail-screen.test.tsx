@@ -276,6 +276,76 @@ describe('PlanDetailScreen', () => {
     expect(await stored(plan.uid)).toMatchObject({ syncState: 'synced' });
   });
 
+  it('a day of an accepted plan can get a second complemento; both count in the list and sync', async () => {
+    const sopa = await ws.recipes.save(draft({ name: 'Sopa', mealTypes: ['cena'] }));
+    const salsa = await ws.recipes.save(
+      draft({
+        name: 'Salsa',
+        mealTypes: ['complemento'],
+        ingredients: [line('Leche', '1', 'Litro')],
+      }),
+    );
+    const arroz = await ws.recipes.save(
+      draft({
+        name: 'Arroz',
+        mealTypes: ['complemento'],
+        ingredients: [line('Leche', '1', 'Litro')],
+      }),
+    );
+    const plan = await ws.plans.accept(
+      planInput({
+        mealTypes: ['cena', 'complemento'],
+        meals: [
+          { date: '2026-12-07', mealType: 'cena', recipeUid: sopa.uid },
+          { date: '2026-12-07', mealType: 'complemento', recipeUid: salsa.uid },
+        ],
+      }),
+    );
+    await ws.engine.runCycle();
+    open(plan.uid);
+    const day = 'lunes 7 de diciembre';
+    await screen.findByRole('group', { name: `Complemento del ${day}` });
+
+    await user.click(screen.getByRole('button', { name: `Agregar comida al ${day}` }));
+    const dialog = await screen.findByRole('dialog', { name: `Agregar comida al ${day}` });
+    await user.click(within(dialog).getByRole('button', { name: 'Complemento' }));
+
+    const second = await screen.findByRole('group', { name: `Complemento 2 del ${day}` });
+    expect(within(second).getByRole('link', { name: 'Arroz' })).toBeInTheDocument();
+    expect(
+      within(slot(`Complemento 1 del ${day}`)).getByRole('link', { name: 'Salsa' }),
+    ).toBeInTheDocument();
+    await waitFor(async () =>
+      expect((await stored(plan.uid))?.meals).toMatchObject([
+        { mealType: 'cena', seq: 0 },
+        { mealType: 'complemento', seq: 0, recipeUid: salsa.uid },
+        { mealType: 'complemento', seq: 1, recipeUid: arroz.uid },
+      ]),
+    );
+    // Two complementos of one day are two sources of the list.
+    expect(readItems(await listItems(ws, plan.uid))).toContain('2 l de leche');
+    await ws.engine.runCycle();
+    expect(await stored(plan.uid)).toMatchObject({ syncState: 'synced' });
+
+    // "Quitar" on the first one leaves the second with its seq.
+    await user.click(
+      within(slot(`Complemento 1 del ${day}`)).getByRole('button', {
+        name: `Quitar complemento 1 del ${day}`,
+      }),
+    );
+    const left = await screen.findByRole('group', { name: `Complemento del ${day}` });
+    expect(within(left).getByRole('link', { name: 'Arroz' })).toBeInTheDocument();
+    await waitFor(async () =>
+      expect((await stored(plan.uid))?.meals).toMatchObject([
+        { mealType: 'cena' },
+        { mealType: 'complemento', seq: 1, recipeUid: arroz.uid },
+      ]),
+    );
+    expect(readItems(await listItems(ws, plan.uid))).toContain('1 l de leche');
+    await ws.engine.runCycle();
+    expect(await stored(plan.uid)).toMatchObject({ syncState: 'synced' });
+  });
+
   it('deleting asks first, naming the plan, and then goes back to Despensa', async () => {
     const plan = await twoMeals(null, null);
     open(plan.uid);

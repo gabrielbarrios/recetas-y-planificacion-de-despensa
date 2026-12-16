@@ -4,12 +4,14 @@ import { MEAL_TYPE_UID, RECIPE_UID } from '../catalog/models';
 import { findLinkedRecipeIds } from '../recipes/saved';
 import type { SyncedRow } from '../sync/synced-resource';
 import { referenceNotFound } from '../utils/api-error';
-import { slotKey, type PlanRow } from './serialize';
+import { slotKey, storedSeq, type PlanRow } from './serialize';
 
 /** One slot ready to be stored. */
 export interface PlanMealWrite {
   date: string;
   mealTypeId: number;
+  /** Position among the slots of the same day and meal type. */
+  seq: number;
   /** Null for an empty slot, or when the recipe row itself is gone. */
   recipeId: number | null;
   recipeUid: string | null;
@@ -51,7 +53,7 @@ interface RecipeHead extends SyncedRow {
  * That keeps a write queued by a client that still knew the original working.
  *
  * One exception keeps an old plan editable: a slot whose (date, mealType,
- * recipeUid) is exactly what the stored version of this same plan holds is
+ * seq, recipeUid) is exactly what the stored version of this same plan holds is
  * accepted as is, with the name it already had, even when the recipe was
  * deleted or hidden since. Nothing new can be learned through it: the uid and
  * the name were already in the caller's plan.
@@ -112,7 +114,9 @@ export async function resolvePlanReferences(
 
   const stored = new Map(
     ((existing as PlanRow | null)?.meals ?? []).flatMap((meal) =>
-      meal.mealType ? [[slotKey(meal.date, meal.mealType.key), meal] as const] : [],
+      meal.mealType
+        ? [[slotKey(meal.date, meal.mealType.key, storedSeq(meal)), meal] as const]
+        : [],
     ),
   );
 
@@ -133,6 +137,7 @@ export async function resolvePlanReferences(
       meals.push({
         date: meal.date,
         mealTypeId,
+        seq: meal.seq,
         recipeId: null,
         recipeUid: null,
         recipeName: null,
@@ -141,12 +146,13 @@ export async function resolvePlanReferences(
     }
 
     const recipe = recipeByUid.get(meal.recipeUid);
-    const before = stored.get(slotKey(meal.date, meal.mealType));
+    const before = stored.get(slotKey(meal.date, meal.mealType, meal.seq));
     if (before && before.recipeUid === meal.recipeUid) {
       // Untouched slot: it keeps the name copied when the recipe was assigned.
       meals.push({
         date: meal.date,
         mealTypeId,
+        seq: meal.seq,
         recipeId: recipe?.id ?? null,
         recipeUid: meal.recipeUid,
         recipeName: before.recipeName ?? (recipe && usable(recipe) ? recipe.name : null),
@@ -158,6 +164,7 @@ export async function resolvePlanReferences(
       meals.push({
         date: meal.date,
         mealTypeId,
+        seq: meal.seq,
         recipeId: copy.id,
         recipeUid: copy.uid,
         recipeName: copy.name,
@@ -171,6 +178,7 @@ export async function resolvePlanReferences(
     meals.push({
       date: meal.date,
       mealTypeId,
+      seq: meal.seq,
       recipeId: recipe.id,
       recipeUid: recipe.uid,
       recipeName: recipe.name,

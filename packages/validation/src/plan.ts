@@ -7,6 +7,7 @@ import {
   RECIPE_LIMITS,
   daysInRange,
   isPlanDate,
+  isRepeatableMealType,
   planEndDate,
 } from '@despensa/shared';
 import { mealTypeKeySchema } from './recipe';
@@ -56,6 +57,17 @@ const EMPTY_FILTERS = { durationMin: null, durationMax: null, difficulties: [], 
 export const planMealDataSchema = z.object({
   date: planDateSchema,
   mealType: mealTypeKeySchema,
+  /**
+   * Which slot of that day and meal type: 0, or 0..maxRepeatsPerDay-1 for a
+   * repeatable type (REPEATABLE_MEAL_TYPES). Missing means 0 (older clients).
+   */
+  seq: z
+    .number()
+    .int()
+    .min(0)
+    .max(P.maxRepeatsPerDay - 1)
+    .nullish()
+    .transform((value) => value ?? 0),
   /** Null: the slot was left empty. */
   recipeUid: uidSchema.nullish().transform((value) => value ?? null),
 });
@@ -128,7 +140,14 @@ export const planDataSchema = z
           message: 'Ese tipo de comida no es parte del plan.',
         });
       }
-      const slot = `${meal.date}|${meal.mealType}`;
+      if (meal.seq > 0 && !isRepeatableMealType(meal.mealType)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['meals', index, 'seq'],
+          message: 'Ese tipo de comida solo puede ir una vez por día.',
+        });
+      }
+      const slot = `${meal.date}|${meal.mealType}|${meal.seq}`;
       if (seen.has(slot)) {
         context.addIssue({
           code: 'custom',
@@ -149,6 +168,7 @@ export const planWriteSchema = writeEnvelopeSchema(planDataSchema);
 export const planMealSchema = z.object({
   date: z.string(),
   mealType: z.string(),
+  seq: z.number().int().min(0).default(0),
   recipeUid: uidSchema.nullable(),
   /** Copy of the name when it was assigned: survives the recipe being deleted. */
   recipeName: z.string().nullable(),

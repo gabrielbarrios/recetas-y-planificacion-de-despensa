@@ -219,6 +219,8 @@ function recipeFields(recipe: Row, mealTypes: MealTypeNames): VersionField[] {
       recipe.steps.filter(isRow).map((step) => text(step.text) ?? ''),
     );
   }
+  // Versions stored before videos existed have no field at all: same as no video.
+  push('videoUrl', 'Video', text(recipe.videoUrl) ?? 'Sin video');
   return fields;
 }
 

@@ -9,7 +9,7 @@
 import type { Fraction } from '../domain/quantity';
 
 /** Bump when the lists below change so the server reseeds and devices refresh. */
-export const CATALOG_SEED_VERSION = 1;
+export const CATALOG_SEED_VERSION = 2;
 
 export interface MealTypeSeed {
   key: string;
@@ -48,6 +48,8 @@ export const MEAL_TYPE_SEED = [
   { key: 'colacion', name: 'Colación / Snack', sortOrder: 8 },
   { key: 'postre', name: 'Postre', sortOrder: 9 },
   { key: 'botana', name: 'Botana', sortOrder: 10 },
+  // A side dish next to the meals of the day; a day may have several (PLAN_LIMITS).
+  { key: 'complemento', name: 'Complemento', sortOrder: 11 },
 ] as const satisfies readonly MealTypeSeed[];
 
 export type MealTypeKey = (typeof MEAL_TYPE_SEED)[number]['key'];

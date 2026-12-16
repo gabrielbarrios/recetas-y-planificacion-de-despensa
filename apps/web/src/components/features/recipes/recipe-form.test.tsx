@@ -549,4 +549,120 @@ describe('RecipeForm', { timeout: 30_000 }, () => {
       expect(dirty.defaultPrevented).toBe(true);
     });
   });
+
+  describe('video (TASKS O.4)', () => {
+    // The label ends in "(opcional)"; jsdom joins it without the space a browser keeps.
+    const VIDEO_LABEL = /^Enlace de YouTube/;
+    const WATCH = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+
+    it('comes after Preparación, optional, with help on the accepted links', () => {
+      renderForm();
+
+      const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+      expect(headings.slice(-2)).toEqual(['Preparación', 'Video']);
+      const field = screen.getByRole('textbox', { name: VIDEO_LABEL });
+      expect(field).not.toBeRequired();
+      expect(field).toHaveAttribute('type', 'url');
+      expect(field).toHaveAccessibleDescription(
+        /youtube\.com\/watch, youtu\.be y youtube\.com\/shorts/,
+      );
+      expect(screen.queryByRole('button', { name: 'Quitar video' })).not.toBeInTheDocument();
+    });
+
+    it('shows a recognized link the way it is saved, and saves it with the recipe', async () => {
+      const user = userEvent.setup();
+      renderForm();
+      await fillValidRecipe(user);
+      const field = screen.getByRole('textbox', { name: VIDEO_LABEL });
+
+      await user.type(field, 'youtu.be/dQw4w9WgXcQ?si=abc');
+      await user.tab();
+
+      expect(field).toHaveValue(WATCH);
+      expect(field).toBeValid();
+      await user.click(screen.getByRole('button', { name: 'Guardar receta' }));
+
+      await waitFor(() => expect(ui().router.replace).toHaveBeenCalled());
+      const [saved] = await recipes();
+      expect(saved?.videoUrl).toBe(WATCH);
+      const [operation] = (await outbox()).filter((op) => op.entity === 'recipe');
+      expect(operation?.payload).toMatchObject({ videoUrl: WATCH });
+    });
+
+    it('a link that is not YouTube: error when leaving the field, in the summary, focus on it', async () => {
+      const user = userEvent.setup();
+      renderForm();
+      await fillValidRecipe(user);
+      const field = screen.getByRole('textbox', { name: VIDEO_LABEL });
+      const message = 'Pega un enlace de un video de YouTube (youtube.com o youtu.be).';
+
+      await user.type(field, 'https://vimeo.com/12345');
+      await user.tab();
+
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription(message);
+      // What was typed stays.
+      expect(field).toHaveValue('https://vimeo.com/12345');
+
+      await user.click(screen.getByRole('button', { name: 'Guardar receta' }));
+      const summary = await findSummary();
+      expect(within(summary).getByText('Revisa 1 campo')).toBeInTheDocument();
+      expect(within(summary).getByRole('link', { name: message })).toBeInTheDocument();
+      await waitFor(() => expect(field).toHaveFocus());
+      expect(await recipes()).toEqual([]);
+    });
+
+    it('editing: starts from the stored video; "Quitar video" clears it and saves none', async () => {
+      const user = userEvent.setup();
+      const stored = await ws.recipes.save(draft({ videoUrl: 'youtube.com/shorts/dQw4w9WgXcQ' }));
+      expect(stored.videoUrl).toBe(WATCH);
+      renderForm((await ws.recipes.get(stored.uid)) as LocalRecipe);
+      const field = screen.getByRole('textbox', { name: VIDEO_LABEL });
+      expect(field).toHaveValue(WATCH);
+
+      await user.click(screen.getByRole('button', { name: 'Quitar video' }));
+
+      expect(field).toHaveValue('');
+      expect(field).toHaveFocus();
+      expect(screen.queryByRole('button', { name: 'Quitar video' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Guardar receta' }));
+      await waitFor(() => expect(ui().router.replace).toHaveBeenCalled());
+      expect((await ws.recipes.get(stored.uid))?.videoUrl).toBeNull();
+    });
+
+    it('a recipe stored before videos existed opens with the field empty', async () => {
+      const stored = await ws.recipes.save(draft());
+      const { videoUrl: _dropped, ...old } = (await ws.recipes.get(stored.uid)) as LocalRecipe;
+      renderForm(old as LocalRecipe);
+
+      expect(screen.getByRole('textbox', { name: VIDEO_LABEL })).toHaveValue('');
+    });
+
+    it('a pasted link counts as an unsaved change', async () => {
+      const user = userEvent.setup();
+      renderForm();
+      await user.type(screen.getByRole('textbox', { name: VIDEO_LABEL }), WATCH);
+
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+      expect(
+        await screen.findByRole('dialog', { name: '¿Salir sin guardar?' }),
+      ).toBeInTheDocument();
+      expect(ui().router.push).not.toHaveBeenCalled();
+    });
+
+    it('works offline: it is only text', async () => {
+      const user = userEvent.setup();
+      ui().network = { connected: false, serverReachable: false };
+      renderForm();
+      await fillValidRecipe(user);
+      await user.type(screen.getByRole('textbox', { name: VIDEO_LABEL }), WATCH);
+
+      await user.click(screen.getByRole('button', { name: 'Guardar receta' }));
+
+      await waitFor(() => expect(ui().router.replace).toHaveBeenCalled());
+      const [saved] = await recipes();
+      expect(saved).toMatchObject({ videoUrl: WATCH, syncState: 'pending' });
+    });
+  });
 });

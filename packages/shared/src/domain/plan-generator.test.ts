@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { listPlanDates } from './plan';
+import { PLAN_LIMITS, listPlanDates } from './plan';
 import {
   EMPTY_PLAN_FILTERS,
   addPlanSlot,
@@ -7,12 +7,16 @@ import {
   eligibleCandidates,
   generatePlan,
   hasSlotAlternative,
+  isSamePlanSlot,
   mealTypesWithoutCandidates,
   missingMealTypes,
+  nextPlanSlotSeq,
   planMealTypesOf,
+  planSlotKey,
   planSlots,
   removePlanSlot,
   replacePlanSlot,
+  restorablePlanSlot,
   sortPlanMeals,
   type GeneratedMeal,
   type PlanCandidate,
@@ -616,5 +620,233 @@ describe('slots added and removed by hand', () => {
         difficulties: ['easy'],
       }),
     ).toEqual(['postre']);
+  });
+});
+
+describe('repeatable meal types ("Complemento")', () => {
+  const ORDER = ['desayuno', 'comida', 'cena', 'postre', 'complemento'];
+  const MONDAY = '2026-12-07';
+  const TUESDAY = '2026-12-08';
+  const keys = (meals: readonly GeneratedMeal[]) =>
+    meals.map((meal) => `${meal.date} ${meal.mealType}#${meal.seq ?? 0} ${meal.recipeUid}`);
+  const base = (): GeneratedMeal[] => [
+    { date: MONDAY, mealType: 'comida', recipeUid: 'c1' },
+    { date: MONDAY, mealType: 'complemento', seq: 0, recipeUid: 'x1' },
+    { date: TUESDAY, mealType: 'comida', recipeUid: 'c2' },
+  ];
+  const sides = many('x', 6, ['complemento']);
+  const lunches = many('c', 2, ['comida']);
+
+  it('slot identity includes seq; a missing seq reads as 0', () => {
+    expect(planSlotKey({ date: MONDAY, mealType: 'cena' })).toBe(`${MONDAY}|cena|0`);
+    expect(planSlotKey({ date: MONDAY, mealType: 'complemento', seq: 2 })).toBe(
+      `${MONDAY}|complemento|2`,
+    );
+    expect(
+      isSamePlanSlot(
+        { date: MONDAY, mealType: 'cena' },
+        { date: MONDAY, mealType: 'cena', seq: 0 },
+      ),
+    ).toBe(true);
+    expect(
+      isSamePlanSlot(
+        { date: MONDAY, mealType: 'complemento', seq: 0 },
+        { date: MONDAY, mealType: 'complemento', seq: 1 },
+      ),
+    ).toBe(false);
+  });
+
+  it('generation gives one complemento per day, like any other meal type', () => {
+    const result = generatePlan({
+      dates: WEEK,
+      mealTypes: ['comida', 'complemento'],
+      candidates: [...many('c', 7, ['comida']), ...many('x', 7, ['complemento'])],
+      random: seeded(5),
+    });
+    const complementos = of(result.meals, 'complemento');
+    expect(complementos).toHaveLength(7);
+    expect(new Set(complementos.map((meal) => meal.date)).size).toBe(7);
+    expect(complementos.every((meal) => (meal.seq ?? 0) === 0)).toBe(true);
+  });
+
+  it('addPlanSlot: a day that has a complemento gets another one, with the next seq', () => {
+    const result = addPlanSlot({
+      meals: base(),
+      slot: { date: MONDAY, mealType: 'complemento' },
+      mealTypeOrder: ORDER,
+      candidates: [...lunches, ...sides],
+      random: seeded(2),
+    });
+
+    expect(result.added).toBe(true);
+    expect(result.slot).toEqual({ date: MONDAY, mealType: 'complemento', seq: 1 });
+    expect(result.recipeUid).not.toBeNull();
+    expect(result.recipeUid).not.toBe('x1');
+    expect(result.repeated).toBe(false);
+    expect(keys(result.meals)).toEqual([
+      `${MONDAY} comida#0 c1`,
+      `${MONDAY} complemento#0 x1`,
+      `${MONDAY} complemento#1 ${result.recipeUid}`,
+      `${TUESDAY} comida#0 c2`,
+    ]);
+  });
+
+  it('addPlanSlot: the first complemento of a day is seq 0; non-repeatable types still once', () => {
+    const first = addPlanSlot({
+      meals: base(),
+      slot: { date: TUESDAY, mealType: 'complemento' },
+      mealTypeOrder: ORDER,
+      candidates: sides,
+    });
+    expect(first.slot).toEqual({ date: TUESDAY, mealType: 'complemento', seq: 0 });
+
+    const lunch = addPlanSlot({
+      meals: base(),
+      slot: { date: MONDAY, mealType: 'comida' },
+      mealTypeOrder: ORDER,
+      candidates: lunches,
+    });
+    expect(lunch).toMatchObject({ added: false, slot: null });
+    // A non-repeatable type never takes a seq above 0.
+    const odd = addPlanSlot({
+      meals: base(),
+      slot: { date: MONDAY, mealType: 'cena', seq: 1 },
+      mealTypeOrder: ORDER,
+      candidates: lunches,
+    });
+    expect(odd.added).toBe(false);
+  });
+
+  it('addPlanSlot: up to maxRepeatsPerDay complementos a day, then nothing', () => {
+    let meals = base();
+    for (let count = 1; count < PLAN_LIMITS.maxRepeatsPerDay; count += 1) {
+      const result = addPlanSlot({
+        meals,
+        slot: { date: MONDAY, mealType: 'complemento' },
+        mealTypeOrder: ORDER,
+        candidates: sides,
+        random: seeded(count),
+      });
+      expect(result.slot?.seq).toBe(count);
+      meals = result.meals;
+    }
+    const monday = of(meals, 'complemento').filter((meal) => meal.date === MONDAY);
+    expect(monday.map((meal) => meal.seq)).toEqual([0, 1, 2, 3, 4]);
+    // Five different recipes while there were enough.
+    expect(new Set(monday.map((meal) => meal.recipeUid)).size).toBe(5);
+    expect(missingMealTypes(meals, MONDAY, ORDER)).not.toContain('complemento');
+    expect(nextPlanSlotSeq(meals, MONDAY, 'complemento')).toBeNull();
+
+    const sixth = addPlanSlot({
+      meals,
+      slot: { date: MONDAY, mealType: 'complemento' },
+      mealTypeOrder: ORDER,
+      candidates: sides,
+    });
+    expect(sixth.added).toBe(false);
+  });
+
+  it('missingMealTypes offers complemento again while the day has fewer than the limit', () => {
+    expect(missingMealTypes(base(), MONDAY, ORDER)).toEqual([
+      'desayuno',
+      'cena',
+      'postre',
+      'complemento',
+    ]);
+    expect(missingMealTypes(base(), TUESDAY, ORDER)).toEqual([
+      'desayuno',
+      'cena',
+      'postre',
+      'complemento',
+    ]);
+  });
+
+  it('when repeating, prefers a complemento the same day does not have', () => {
+    // Two complemento recipes, both used: x1 on Monday, x2 on Tuesday.
+    const meals: GeneratedMeal[] = [
+      { date: MONDAY, mealType: 'complemento', seq: 0, recipeUid: 'x1' },
+      { date: TUESDAY, mealType: 'complemento', seq: 0, recipeUid: 'x2' },
+    ];
+    for (const seed of SEEDS) {
+      const result = addPlanSlot({
+        meals,
+        slot: { date: MONDAY, mealType: 'complemento' },
+        mealTypeOrder: ORDER,
+        candidates: many('x', 2, ['complemento']),
+        random: seeded(seed),
+      });
+      expect(result).toMatchObject({ added: true, recipeUid: 'x2', repeated: true });
+    }
+  });
+
+  it('replacePlanSlot and removePlanSlot act on one complemento, not its siblings', () => {
+    const meals: GeneratedMeal[] = [
+      { date: MONDAY, mealType: 'complemento', seq: 0, recipeUid: 'x1' },
+      { date: MONDAY, mealType: 'complemento', seq: 1, recipeUid: 'x2' },
+    ];
+    const replaced = replacePlanSlot({
+      meals,
+      slot: { date: MONDAY, mealType: 'complemento', seq: 1 },
+      candidates: many('x', 3, ['complemento']),
+      random: seeded(1),
+    });
+    expect(keys(replaced.meals)).toEqual([
+      `${MONDAY} complemento#0 x1`,
+      `${MONDAY} complemento#1 x3`,
+    ]);
+
+    const removed = removePlanSlot(meals, { date: MONDAY, mealType: 'complemento', seq: 0 });
+    expect(removed.removed).toEqual(meals[0]);
+    // Seqs are not renumbered: the one left keeps seq 1.
+    expect(keys(removed.meals)).toEqual([`${MONDAY} complemento#1 x2`]);
+    expect(
+      canRemovePlanSlot(removed.meals, { date: MONDAY, mealType: 'complemento', seq: 0 }),
+    ).toBe(false);
+  });
+
+  it('sortPlanMeals: complementos of a day by seq, after the other meal types', () => {
+    const meals = [
+      { date: MONDAY, mealType: 'complemento', seq: 3 },
+      { date: MONDAY, mealType: 'complemento', seq: 0 },
+      { date: MONDAY, mealType: 'cena' },
+      { date: MONDAY, mealType: 'complemento', seq: 1 },
+    ];
+    expect(sortPlanMeals(meals, ORDER)).toEqual([
+      { date: MONDAY, mealType: 'cena' },
+      { date: MONDAY, mealType: 'complemento', seq: 0 },
+      { date: MONDAY, mealType: 'complemento', seq: 1 },
+      { date: MONDAY, mealType: 'complemento', seq: 3 },
+    ]);
+  });
+
+  it('nextPlanSlotSeq goes after the highest seq, and fills a gap only at the limit', () => {
+    const at = (...seqs: number[]) =>
+      seqs.map((seq) => ({ date: MONDAY, mealType: 'complemento', seq }));
+    expect(nextPlanSlotSeq([], MONDAY, 'complemento')).toBe(0);
+    expect(nextPlanSlotSeq(at(1), MONDAY, 'complemento')).toBe(2);
+    expect(nextPlanSlotSeq(at(0, 4), MONDAY, 'complemento')).toBe(1);
+    expect(nextPlanSlotSeq(at(0, 1, 2, 3, 4), MONDAY, 'complemento')).toBeNull();
+    expect(nextPlanSlotSeq([{ date: MONDAY, mealType: 'cena' }], MONDAY, 'cena')).toBeNull();
+    expect(nextPlanSlotSeq([], MONDAY, 'cena')).toBe(0);
+  });
+
+  it('restorablePlanSlot: undo goes back to the same seq, or the next free one', () => {
+    const removed = { date: MONDAY, mealType: 'complemento', seq: 0 };
+    expect(restorablePlanSlot([], removed)).toEqual(removed);
+    // Another complemento took seq 0 meanwhile: the removed one comes back after it.
+    const taken = [
+      { date: MONDAY, mealType: 'complemento', seq: 0 },
+      { date: MONDAY, mealType: 'complemento', seq: 1 },
+    ];
+    expect(restorablePlanSlot(taken, removed)).toEqual({ ...removed, seq: 2 });
+    const full = [0, 1, 2, 3, 4].map((seq) => ({ date: MONDAY, mealType: 'complemento', seq }));
+    expect(restorablePlanSlot(full, removed)).toBeNull();
+    // Other meal types come back as themselves.
+    expect(
+      restorablePlanSlot([{ date: MONDAY, mealType: 'cena' }], { date: MONDAY, mealType: 'cena' }),
+    ).toEqual({
+      date: MONDAY,
+      mealType: 'cena',
+    });
   });
 });

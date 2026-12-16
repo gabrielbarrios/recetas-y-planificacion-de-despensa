@@ -24,3 +24,4 @@ export * from './domain/plan-format';
 export * from './domain/shopping-list';
 export * from './domain/shopping-list-builder';
 export * from './domain/shared-list';
+export * from './domain/youtube';

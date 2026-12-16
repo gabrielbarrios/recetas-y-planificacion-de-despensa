@@ -34,7 +34,7 @@ describe('GET /catalog (API_SPECIFICATION §3)', () => {
     // The executable contract accepts it as is.
     expect(catalogSchema.safeParse(catalog).success).toBe(true);
 
-    expect(catalog.mealTypes).toHaveLength(10);
+    expect(catalog.mealTypes).toHaveLength(11);
     expect(catalog.units).toHaveLength(29);
     expect(catalog.ingredients).toHaveLength(186);
     expect(Number.isInteger(catalog.catalogVersion)).toBe(true);
@@ -44,6 +44,8 @@ describe('GET /catalog (API_SPECIFICATION §3)', () => {
   it('meal types come ordered by sortOrder with exactly { key, name, sortOrder }', async () => {
     const { mealTypes } = (await getCatalog(user.jwt)).body.data;
     expect(mealTypes).toEqual(MEAL_TYPE_SEED.map((mealType) => ({ ...mealType })));
+    // Added by catalog seed 2; it goes last.
+    expect(mealTypes.at(-1)).toEqual({ key: 'complemento', name: 'Complemento', sortOrder: 11 });
   });
 
   it('units keep the catalog order, the stable uids and the factors of the seed', async () => {

@@ -5,6 +5,8 @@ import {
   RECIPE_DIFFICULTIES,
   RECIPE_LIMITS,
   RECIPE_VISIBILITIES,
+  youtubeVideoId,
+  youtubeWatchUrl,
 } from '@despensa/shared';
 import { quantitySchema } from './quantity';
 import { syncedResourceSchema, uidSchema, writeEnvelopeSchema } from './sync';
@@ -76,6 +78,26 @@ export const recipeDataSchema = z.object({
     .array(recipeStepDataSchema, { error: 'Agrega al menos un paso.' })
     .min(1, 'Agrega al menos un paso.')
     .max(L.stepsMax, `Una receta admite máximo ${L.stepsMax} pasos.`),
+  /**
+   * Optional YouTube video (TASKS O.4). Any common link form is accepted and
+   * stored as `https://www.youtube.com/watch?v=<id>`; empty means none.
+   */
+  videoUrl: z
+    .string()
+    .nullish()
+    .transform((value, context) => {
+      const text = value?.trim() ?? '';
+      if (!text) return null;
+      const id = youtubeVideoId(text);
+      if (!id) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Pega un enlace de un video de YouTube (youtube.com o youtu.be).',
+        });
+        return z.NEVER;
+      }
+      return youtubeWatchUrl(id);
+    }),
 });
 
 export const recipeWriteSchema = writeEnvelopeSchema(recipeDataSchema);
@@ -115,6 +137,8 @@ export const recipeSchema = syncedResourceSchema.extend({
   ingredients: z.array(recipeIngredientSchema),
   steps: z.array(z.object({ text: z.string() })),
   image: recipeImageSchema.nullable(),
+  /** Canonical YouTube watch URL, or null. Copies keep it. */
+  videoUrl: z.string().nullable().default(null),
   owner: z.object({ username: z.string() }),
   isOwner: z.boolean(),
   isSaved: z.boolean(),

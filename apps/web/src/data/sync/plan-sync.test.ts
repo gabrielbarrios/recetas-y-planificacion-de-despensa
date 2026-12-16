@@ -73,7 +73,7 @@ describe('pantry plans against the fake server', () => {
         endDate: '2026-12-07',
         mealTypes: ['cena'],
         filters: NO_FILTERS,
-        meals: [{ date: '2026-12-07', mealType: 'cena', recipeUid: sopa.uid }],
+        meals: [{ date: '2026-12-07', mealType: 'cena', seq: 0, recipeUid: sopa.uid }],
       },
     });
     expect(await ws.outbox()).toEqual([]);

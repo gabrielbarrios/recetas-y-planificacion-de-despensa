@@ -12,13 +12,19 @@ const OVERLAY =
   'transition-opacity duration-(--duration-base) data-entering:opacity-0 data-exiting:opacity-0';
 
 // Bottom sheet below 640 px, centered card from there on (DESIGN_SYSTEM §5.14).
-const MODAL =
+const MODAL_FRAME =
   'z-(--z-dialog) flex max-h-[85dvh] w-full flex-col rounded-t-xl border border-line bg-surface-raised shadow-lg ' +
-  'sm:max-h-[min(640px,85dvh)] sm:max-w-120 sm:rounded-xl ' +
+  'sm:rounded-xl ';
+
+const MODAL_MOTION =
   'transition-[opacity,translate,scale] duration-(--duration-slow) ease-out ' +
   'data-entering:translate-y-full data-exiting:translate-y-full ' +
   'sm:duration-(--duration-base) sm:data-entering:translate-y-0 sm:data-entering:scale-[0.96] ' +
   'sm:data-entering:opacity-0 sm:data-exiting:translate-y-0 sm:data-exiting:opacity-0';
+
+const MODAL = `${MODAL_FRAME}sm:max-h-[min(640px,85dvh)] sm:max-w-120 ${MODAL_MOTION}`;
+// Media (the recipe's video): as wide as the screen allows up to 880 px, a bit taller.
+const MODAL_WIDE = `${MODAL_FRAME}sm:max-h-[90dvh] sm:max-w-220 ${MODAL_MOTION}`;
 
 const ACTIONS = 'flex flex-col gap-2 sm:flex-row-reverse sm:justify-start';
 
@@ -31,6 +37,8 @@ export interface DialogProps {
   actions?: ReactNode;
   /** Clicking outside closes it. Turn off while the dialog holds unsaved input. */
   isDismissable?: boolean;
+  /** `wide`: for media such as a video player (880 px max. from 640 px; full width on phones). */
+  size?: 'default' | 'wide';
 }
 
 /** General dialog: focus trapped inside, Escape closes, focus returns to the trigger. */
@@ -41,6 +49,7 @@ export function Dialog({
   children,
   actions,
   isDismissable = true,
+  size = 'default',
 }: DialogProps) {
   return (
     <ModalOverlay
@@ -49,7 +58,7 @@ export function Dialog({
       isDismissable={isDismissable}
       className={OVERLAY}
     >
-      <Modal className={MODAL}>
+      <Modal className={size === 'wide' ? MODAL_WIDE : MODAL}>
         <AriaDialog className="flex min-h-0 flex-col p-5 pb-[calc(1.25rem+var(--safe-bottom))] outline-none sm:p-6">
           <div className="flex items-start justify-between gap-3">
             <Heading slot="title" className="pt-2 font-display text-xl font-semibold text-fg">

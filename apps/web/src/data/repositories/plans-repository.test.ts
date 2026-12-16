@@ -174,8 +174,14 @@ describe('PlansRepository', () => {
     );
 
     expect(changed.meals).toEqual([
-      { date: '2026-12-07', mealType: 'comida', recipeUid: tacos.uid, recipeName: 'Tacos' },
-      { date: '2026-12-07', mealType: 'cena', recipeUid: sopa.uid, recipeName: 'Sopa de fideo' },
+      { date: '2026-12-07', mealType: 'comida', seq: 0, recipeUid: tacos.uid, recipeName: 'Tacos' },
+      {
+        date: '2026-12-07',
+        mealType: 'cena',
+        seq: 0,
+        recipeUid: sopa.uid,
+        recipeName: 'Sopa de fideo',
+      },
     ]);
     const plans = (await ws.outbox()).filter((op) => op.entity === 'pantry-plan');
     expect(plans).toHaveLength(1);
@@ -200,8 +206,8 @@ describe('PlansRepository', () => {
     );
 
     expect(changed.meals).toEqual([
-      { date: '2026-12-07', mealType: 'comida', recipeUid: tacos.uid, recipeName: 'Tacos' },
-      { date: '2026-12-07', mealType: 'cena', recipeUid: null, recipeName: null },
+      { date: '2026-12-07', mealType: 'comida', seq: 0, recipeUid: tacos.uid, recipeName: 'Tacos' },
+      { date: '2026-12-07', mealType: 'cena', seq: 0, recipeUid: null, recipeName: null },
     ]);
     // Putting the deleted recipe in another slot is a new reference: refused.
     await expect(
@@ -319,6 +325,87 @@ describe('PlansRepository', () => {
         ws.plans.removeMeal(plan.uid, { date: '2026-12-07', mealType: 'comida' }),
       ).rejects.toBeInstanceOf(LastPlanMealError);
       expect((await stored(plan.uid))?.meals).toHaveLength(1);
+    });
+
+    it('a day can have several complementos: each one is its own slot, told apart by seq', async () => {
+      const { plan, tacos } = await lunchAndDinner();
+      const salsa = await ws.recipes.save(draft({ name: 'Salsa', mealTypes: ['complemento'] }));
+      const arroz = await ws.recipes.save(draft({ name: 'Arroz', mealTypes: ['complemento'] }));
+
+      await ws.plans.addMeal(plan.uid, { date: '2026-12-07', mealType: 'complemento' }, salsa.uid);
+      const two = await ws.plans.addMeal(
+        plan.uid,
+        { date: '2026-12-07', mealType: 'complemento', seq: 1 },
+        arroz.uid,
+      );
+
+      expect(two.mealTypes).toEqual(['comida', 'cena', 'complemento']);
+      expect(two.meals.map((meal) => [meal.mealType, meal.seq, meal.recipeName])).toEqual([
+        ['comida', 0, 'Tacos'],
+        ['cena', 0, 'Sopa'],
+        ['complemento', 0, 'Salsa'],
+        ['complemento', 1, 'Arroz'],
+      ]);
+      // Both are sent, each with its seq.
+      const queued = (await ws.outbox()).find((op) => op.entity === 'pantry-plan');
+      expect(
+        (queued?.payload as PlanInput).meals.filter((meal) => meal.mealType === 'complemento'),
+      ).toEqual([
+        { date: '2026-12-07', mealType: 'complemento', seq: 0, recipeUid: salsa.uid },
+        { date: '2026-12-07', mealType: 'complemento', seq: 1, recipeUid: arroz.uid },
+      ]);
+
+      // Changing the second one leaves the first as it is.
+      const changed = await ws.plans.setMeal(
+        plan.uid,
+        { date: '2026-12-07', mealType: 'complemento', seq: 1 },
+        tacos.uid,
+      );
+      expect(changed.meals.filter((meal) => meal.mealType === 'complemento')).toMatchObject([
+        { seq: 0, recipeName: 'Salsa' },
+        { seq: 1, recipeName: 'Tacos' },
+      ]);
+
+      // Removing the first keeps the other one's seq (no renumbering), and undo puts it back.
+      const { plan: after, removed } = await ws.plans.removeMeal(plan.uid, {
+        date: '2026-12-07',
+        mealType: 'complemento',
+        seq: 0,
+      });
+      expect(removed).toMatchObject({ seq: 0, recipeName: 'Salsa' });
+      expect(after.meals.filter((meal) => meal.mealType === 'complemento')).toMatchObject([
+        { seq: 1, recipeName: 'Tacos' },
+      ]);
+      const undone = await ws.plans.addMeal(
+        plan.uid,
+        { date: '2026-12-07', mealType: 'complemento', seq: 0 },
+        salsa.uid,
+      );
+      expect(undone.meals.filter((meal) => meal.mealType === 'complemento')).toMatchObject([
+        { seq: 0, recipeName: 'Salsa' },
+        { seq: 1, recipeName: 'Tacos' },
+      ]);
+    });
+
+    it('a plan stored before seq existed reads its slots as seq 0 and sends seq 0', async () => {
+      const { plan, sopa } = await lunchAndDinner();
+      const legacy = await stored(plan.uid);
+      await ws.store.put<LocalPlan>('plans', {
+        ...(legacy as LocalPlan),
+        meals: (legacy as LocalPlan).meals.map(({ seq: _seq, ...meal }) => meal),
+      });
+
+      const { removed } = await ws.plans.removeMeal(plan.uid, {
+        date: '2026-12-07',
+        mealType: 'cena',
+        seq: 0,
+      });
+
+      expect(removed).toMatchObject({ mealType: 'cena', recipeUid: sopa.uid });
+      const queued = (await ws.outbox()).find((op) => op.entity === 'pantry-plan');
+      expect((queued?.payload as PlanInput).meals).toEqual([
+        expect.objectContaining({ mealType: 'comida', seq: 0 }),
+      ]);
     });
 
     it('removing a slot the plan does not have changes nothing', async () => {

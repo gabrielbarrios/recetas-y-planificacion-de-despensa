@@ -5,6 +5,7 @@ import type { Recipe } from '@despensa/types';
 import { useState } from 'react';
 import { Badge, plural } from '@/components/ui';
 import { useMealTypes } from '@/data';
+import { RecipeVideo } from './recipe-video';
 
 const SECTION = 'rounded-lg border border-line bg-surface p-4 shadow-xs md:p-5';
 
@@ -28,7 +29,10 @@ export interface RecipeContentProps {
     | 'mealTypes'
     | 'ingredients'
     | 'steps'
-  >;
+  > & {
+    /** YouTube link; recipes stored before videos existed lack it. */
+    videoUrl?: string | null;
+  };
   /** Where the picture is loaded from; null when there is none. */
   image: string | null;
   /**
@@ -38,7 +42,10 @@ export interface RecipeContentProps {
   storeOf?: (item: Recipe['ingredients'][number]) => string | null;
 }
 
-/** What a recipe is, the same for one's own and for somebody else's: picture, facts, ingredients, steps. */
+/**
+ * What a recipe is, the same for one's own and for somebody else's: picture,
+ * facts, ingredients, steps and, when it has one, its video.
+ */
 export function RecipeContent({ recipe, image, storeOf }: RecipeContentProps) {
   const mealTypes = useMealTypes();
   const [imageFailed, setImageFailed] = useState<string | null>(null);
@@ -137,6 +144,9 @@ export function RecipeContent({ recipe, image, storeOf }: RecipeContentProps) {
         </ol>
         <p className="mt-2 text-sm text-fg-muted">{plural(recipe.steps.length, 'paso', 'pasos')}</p>
       </section>
+
+      {/* Right after the steps, where the form asks for it (TASKS O.4). */}
+      <RecipeVideo recipeName={recipe.name} videoUrl={recipe.videoUrl} />
     </>
   );
 }

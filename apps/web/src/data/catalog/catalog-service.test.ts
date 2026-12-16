@@ -65,6 +65,31 @@ describe('CatalogService', () => {
     expect(ws.server.calls).toHaveLength(0);
   });
 
+  it('an older catalog on the device is upgraded to the one the app brings', async () => {
+    await ws.catalog.seed();
+    // A device seeded before "Complemento" existed.
+    await ws.store.delete('mealTypes', 'complemento');
+    await ws.store.put<MetaRow<number>>('meta', {
+      key: META_KEYS.catalogVersion,
+      value: CATALOG_SEED_VERSION - 1,
+    });
+
+    expect(await ws.catalog.seed()).toBe(true);
+
+    const keys = (await ws.store.query<LocalMealType>('mealTypes', { orderBy: 'sortOrder' })).map(
+      (row) => row.uid,
+    );
+    expect(keys).toEqual(MEAL_TYPE_SEED.map((item) => item.key));
+    expect(keys.at(-1)).toBe('complemento');
+    expect(await meta<number>(META_KEYS.catalogVersion)).toBe(CATALOG_SEED_VERSION);
+    // A newer catalog from the server is not downgraded.
+    await ws.store.put<MetaRow<number>>('meta', {
+      key: META_KEYS.catalogVersion,
+      value: CATALOG_SEED_VERSION + 1,
+    });
+    expect(await ws.catalog.seed()).toBe(false);
+  });
+
   it('a seeded catalog was never fetched, so the first refresh asks the server', async () => {
     await ws.catalog.seed();
 

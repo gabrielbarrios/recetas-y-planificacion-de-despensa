@@ -3,6 +3,7 @@
  * added to one day and one removed from another while reviewing a plan, and
  * the pantry review after accepting it (an item already at home, an extra
  * one added by hand), down to the shopping list and the server.
+ * Also several complementos on one day (TASKS O.3, 15 Dec 2026).
  * Functional: runs on the desktop project only.
  */
 import { addDays, type PlanDate } from '@despensa/shared';
@@ -65,6 +66,75 @@ test.describe('meals per day and pantry review', () => {
     // The second day got the dessert; the last day kept no meal at all.
     expect(desserts[0]?.date).toBe(addDays(plan!.startDate as PlanDate, 1));
     expect(meals.some((meal) => meal.date === plan?.endDate)).toBe(false);
+  });
+
+  test('several complementos on one day, in the review and in the accepted plan', async ({
+    page,
+  }) => {
+    const user = await apiUser('complemento');
+    const id = unique();
+    await seedRecipes(user, id, { comida: 1, complemento: 4 });
+    const name = `Con complementos ${id}`;
+
+    await openNewPlan(page, user);
+    await configurePlan(page, { type: 'Un día', mealTypes: ['Comida', 'Complemento'], name });
+    await expect(reviewHeading(page)).toBeVisible();
+
+    // One complemento per day from the generator, named without a number.
+    const removeButtons = page.getByRole('button', { name: /^Quitar complemento( \d)? del / });
+    await expect(removeButtons).toHaveCount(1);
+    await expect(page.getByRole('button', { name: /^Quitar complemento del / })).toHaveCount(1);
+
+    // "Agregar comida" still offers Complemento: two more, numbered 1..3.
+    const addComplemento = async () => {
+      await page.getByRole('button', { name: /^Agregar comida al / }).click();
+      const dialog = page.getByRole('dialog', { name: /^Agregar comida al / });
+      await dialog
+        .getByRole('list', { name: 'Tipos de comida' })
+        .getByRole('button', { name: 'Complemento' })
+        .click();
+      await expect(dialog).toBeHidden();
+    };
+    await addComplemento();
+    await expect(removeButtons).toHaveCount(2);
+    await expect(page.getByRole('button', { name: /^Quitar complemento 1 del / })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Quitar complemento 2 del / })).toBeVisible();
+    // Focus goes to the new slot.
+    await expect(
+      page.getByRole('button', { name: /^Buscar receta para Complemento 2 del / }),
+    ).toBeFocused();
+    await addComplemento();
+    await expect(removeButtons).toHaveCount(3);
+
+    // Removing the second one and undoing brings it back.
+    await page.getByRole('button', { name: /^Quitar complemento 2 del / }).click();
+    await expect(removeButtons).toHaveCount(2);
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await expect(removeButtons).toHaveCount(3);
+
+    // Different recipes while there are enough of them.
+    await acceptPlan(page, name, true);
+    await expectSynced(page);
+    let [plan] = await serverPlans(user);
+    let sides = (plan as Plan).meals.filter((meal) => meal.mealType === 'complemento');
+    expect(sides).toHaveLength(3);
+    expect(new Set(sides.map((meal) => meal.seq)).size).toBe(3);
+    expect(new Set(sides.map((meal) => meal.recipeUid)).size).toBe(3);
+    expect(plan?.mealTypes).toEqual(['comida', 'complemento']);
+
+    // The accepted plan takes a fourth one from its Plan tab.
+    await page.getByRole('tab', { name: 'Plan' }).click();
+    await addComplemento();
+    await expect(removeButtons).toHaveCount(4);
+    await expectSynced(page);
+    await expect
+      .poll(async () => {
+        [plan] = await serverPlans(user);
+        return (plan as Plan).meals.filter((meal) => meal.mealType === 'complemento').length;
+      })
+      .toBe(4);
+    sides = (plan as Plan).meals.filter((meal) => meal.mealType === 'complemento');
+    expect(new Set(sides.map((meal) => meal.seq)).size).toBe(4);
   });
 
   test('pantry review: what is at home is not bought, an extra is', async ({ page }) => {

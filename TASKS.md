@@ -183,6 +183,16 @@ Contrato (`copiedFrom` en recetas, `share` en listas, esquemas de lista comparti
 
 Cierre 14 dic: unit 1033, API 734/734, E2E 150/152 en la corrida completa; las dos fallas (`shared-list-a11y` por tiempo, ya con `test.slow()`, y `navigation.spec:77` en móvil por carga de la máquina, load ~400) pasaron 48/48 con `--repeat-each=3`. Riesgo de despliegue: el primer arranque en Railway convierte las guardadas en copias y duplica imágenes (necesita uploads persistentes); se puede pausar con `SAVED_RECIPES_MIGRATION_ENABLED=false`.
 
+## Mejoras solicitadas · 15 dic 2026
+
+Contrato hecho por ORQ: tipo de comida `complemento` ("Complemento", orden 11, semilla v2), `seq` en cada comida del plan (0..4), solo Complemento se repite (máximo 5 por día); la identidad de un espacio es fecha + tipo + `seq`.
+
+- [x] **O.0** · "Ocultar comprados" en la lista compartida (commit 9fbb1f2)
+- [x] **O.1** BE · Semilla con Complemento; `seq` en el componente de comida, serialización, referencias y pruebas
+- [x] **O.2** FE · Generador y espacios con `seq`; "Agregar comida" ofrece más de un Complemento por día; nombres accesibles "Complemento 1/2"
+- [x] **O.3** QA · E2E de varios complementos en la revisión y el detalle del plan, accesibilidad
+- [x] **O.4** Video de YouTube en la receta: campo opcional abajo de Preparación (watch, youtu.be, shorts, embed); en el detalle, "Ver video" abre un diálogo con el reproductor (`youtube-nocookie.com`, pantalla completa permitida); al cerrar se detiene y el foco vuelve al botón; sin conexión se explica; las copias conservan el enlace
+
 ## Fase 7 · Android
 
 - [ ] **7.1** Usuario · Instalar JDK, Android Studio y SDK; definir identificador de la app (Q-12) y Firebase (Q-09)

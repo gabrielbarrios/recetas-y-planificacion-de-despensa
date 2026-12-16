@@ -32,10 +32,11 @@ export async function replacePlanMeals(
   const ids = await insertReturningIds(
     trx,
     PLAN_MEALS_TABLE,
-    ['date', 'meal_type_id', 'recipe_id', 'recipe_uid', 'recipe_name'],
+    ['date', 'meal_type_id', 'seq', 'recipe_id', 'recipe_uid', 'recipe_name'],
     meals.map((meal) => [
       meal.date,
       meal.mealTypeId,
+      meal.seq,
       meal.recipeId,
       meal.recipeUid,
       meal.recipeName,
@@ -86,6 +87,7 @@ export function assertPlanLayout(app: Core.Strapi): void {
   expect('recipe column', attributes.recipe?.joinColumn?.name, 'recipe_id');
   for (const [attribute, column] of [
     ['date', 'date'],
+    ['seq', 'seq'],
     ['recipeUid', 'recipe_uid'],
     ['recipeName', 'recipe_name'],
   ] as const) {

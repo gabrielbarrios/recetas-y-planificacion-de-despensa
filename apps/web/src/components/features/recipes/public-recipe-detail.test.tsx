@@ -363,3 +363,76 @@ describe('Recetas with copies', { timeout: 20_000 }, () => {
     );
   });
 });
+
+describe('the video of a recipe (TASKS O.4)', { timeout: 20_000 }, () => {
+  const WATCH = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+  let ws: TestWorkspace;
+
+  beforeEach(async () => {
+    state.current = createUiState();
+    ws = await openUiWorkspace(ui());
+  });
+
+  afterEach(async () => {
+    await ws.store.destroy();
+  });
+
+  it('own recipe: "Ver video" after Preparación opens the player', async () => {
+    const user = userEvent.setup();
+    const own = await ws.recipes.save(
+      draft({ name: 'Guacamole', videoUrl: 'youtu.be/dQw4w9WgXcQ' }),
+    );
+    renderDetail(own.uid);
+
+    const button = await screen.findByRole('button', { name: 'Ver video' });
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+    expect(headings.slice(-2)).toEqual(['Preparación', 'Video']);
+    await user.click(button);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Video de Guacamole' });
+    expect(within(dialog).getByTitle('Video de Guacamole en YouTube')).toHaveAttribute(
+      'allowfullscreen',
+    );
+  });
+
+  it('a recipe without video has no button', async () => {
+    const own = await ws.recipes.save(draft({ name: 'Guacamole' }));
+    renderDetail(own.uid);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Guacamole' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Ver video' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Video' })).not.toBeInTheDocument();
+  });
+
+  it('somebody else public recipe shows its video too', async () => {
+    const mole = ws.server.publishForeign({ name: 'Mole de olla', videoUrl: WATCH });
+    renderDetail(mole.uid, 'buscar');
+
+    expect(await screen.findByRole('button', { name: 'Ver video' })).toBeInTheDocument();
+  });
+
+  it('a saved copy keeps the video and shows it', async () => {
+    const mole = ws.server.publishForeign({ name: 'Mole de olla', videoUrl: WATCH });
+    const copy = await ws.recipeCopies.save(mole);
+    expect(copy.videoUrl).toBe(WATCH);
+    renderDetail(copy.uid);
+
+    expect(await screen.findByText('Receta de @lucia')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ver video' })).toBeInTheDocument();
+  });
+
+  it('offline: the dialog says the video needs internet', async () => {
+    const user = userEvent.setup();
+    const own = await ws.recipes.save(draft({ name: 'Guacamole', videoUrl: WATCH }));
+    ui().network = OFFLINE;
+    renderDetail(own.uid);
+
+    await user.click(await screen.findByRole('button', { name: 'Ver video' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Video de Guacamole' });
+    expect(
+      within(dialog).getByText('El video necesita internet. Conéctate y vuelve a intentarlo.'),
+    ).toBeInTheDocument();
+    expect(dialog.querySelector('iframe')).toBeNull();
+  });
+});

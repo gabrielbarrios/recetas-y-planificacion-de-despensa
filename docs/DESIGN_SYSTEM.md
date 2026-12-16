@@ -846,7 +846,7 @@ La etiqueta del grupo es un `Label` visible encima (`text-sm` 500).
 
 ### 5.9 Chips de selección múltiple (tipos de comida)
 
-Primitiva: RAC `CheckboxGroup` con cada `Checkbox` dibujado como chip (semántica de casillas: se anuncia «marcado / sin marcar» y funciona como campo de formulario). Se usa para los 10 tipos de comida en receta, plan y filtros.
+Primitiva: RAC `CheckboxGroup` con cada `Checkbox` dibujado como chip (semántica de casillas: se anuncia «marcado / sin marcar» y funciona como campo de formulario). Se usa para los 11 tipos de comida en receta, plan y filtros.
 
 - Chip: alto 44 px, relleno 0 × 16 px, radio `radius-full`, `text-sm` 500. Contenedor `flex-wrap` con 8 px de separación; a 360 px caben 2–3 por fila y los 10 ocupan unas 4 filas. No se usa carrusel horizontal (los chips ocultos pasarían inadvertidos).
 - Encima, la etiqueta del grupo y, a la derecha, un botón de enlace «Marcar todos» / «Quitar todos».
@@ -1231,7 +1231,7 @@ El botón de eliminar siempre abre la confirmación destructiva; nunca elimina d
 
 ### 6.3 Rejilla del plan de comidas (días × tipos de comida)
 
-Hasta 31 días × 10 tipos de comida = 310 espacios. Solo se muestran los tipos de comida que el plan tiene activos. Cada **espacio** contiene una receta y dos acciones.
+Hasta 31 días × 11 tipos de comida, con hasta 5 complementos por día. Varios complementos de un día comparten celda en la tabla, uno debajo de otro con la etiqueta visible «Complemento N»; en la agenda cada uno es una fila. Solo se muestran los tipos de comida que el plan tiene activos. Cada **espacio** contiene una receta y dos acciones.
 
 **Espacio (unidad común a todas las vistas)**
 
@@ -1271,7 +1271,7 @@ Hasta 31 días × 10 tipos de comida = 310 espacios. Solo se muestran los tipos 
 - `<table>` real con `<caption>` (solo lector de pantalla: «Plan del 6 al 12 de septiembre de 2026»). **Los días son filas** (hasta 31; el eje largo se recorre con el desplazamiento vertical natural de la página) y **los tipos de comida son columnas** (hasta 10).
 - Encabezados: `<th scope="col">` por tipo de comida (`text-sm` 600, pegajosos bajo el navbar: `top: 64px`, fondo `canvas`); `<th scope="row">` por día (primera columna de 112 px, pegajosa a la izquierda, fondo `canvas`: «lun 7 sep» en `text-sm` 600, con «Hoy» como insignia si aplica).
 - Celdas: ancho mínimo 168 px, relleno 12 px, borde inferior y derecho 1 px `line`. Contenido en columna: miniatura + nombre arriba; debajo, los dos botones de 36 px alineados a la izquierda.
-- Si las columnas no caben (por ejemplo, 10 tipos × 168 px + 112 px = 1792 px), la tabla va dentro de un contenedor con `overflow-x: auto`, `role="region"`, `aria-label="Tabla del plan, desplazable"` y `tabindex="0"` (operable con teclado), con sombra interior en el borde hacia donde hay más contenido. La primera columna permanece visible.
+- Si las columnas no caben (por ejemplo, 11 tipos × 168 px + 112 px = 1960 px), la tabla va dentro de un contenedor con `overflow-x: auto`, `role="region"`, `aria-label="Tabla del plan, desplazable"` y `tabindex="0"` (operable con teclado), con sombra interior en el borde hacia donde hay más contenido. La primera columna permanece visible.
 - La fila del día actual lleva fondo `primary-soft` en su encabezado e insignia «Hoy».
 - Navegación por teclado: orden de tabulación natural (enlace, buscar, generar) fila por fila. No se implementa cuadrícula con flechas en la primera versión.
 

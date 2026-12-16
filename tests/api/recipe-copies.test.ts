@@ -100,6 +100,7 @@ describe('POST /recipes/:uid/copies — what the copy holds', () => {
       durationMinutes: 180,
       difficulty: 'hard',
       cost: 'high',
+      videoUrl: 'https://www.youtube.com/shorts/dQw4w9WgXcQ',
       ingredients: [
         line(globalIngredient('Jitomate').uid, '1 1/2', 3, 2, globalUnit('Pieza').uid, store.uid),
         line(authorIngredient.uid, '2/4', 1, 2, authorUnit.uid, store.uid),
@@ -132,6 +133,8 @@ describe('POST /recipes/:uid/copies — what the copy holds', () => {
       difficulty: 'hard',
       cost: 'high',
       steps: [{ text: 'Tuesta los chiles.' }, { text: 'Muele todo y fríe.' }],
+      // The video link is kept; only the places to buy are dropped.
+      videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
       owner: { username: reader.username },
       isOwner: true,
       isSaved: false,
@@ -411,7 +414,13 @@ describe('plans and copies', () => {
     );
     expect(response.status).toBe(201);
     expect(response.body.data.meals).toEqual([
-      { date: '2026-12-07', mealType: 'comida', recipeUid: mine.uid, recipeName: mine.name },
+      {
+        date: '2026-12-07',
+        mealType: 'comida',
+        seq: 0,
+        recipeUid: mine.uid,
+        recipeName: mine.name,
+      },
     ]);
   });
 

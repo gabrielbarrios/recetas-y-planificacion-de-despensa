@@ -305,6 +305,7 @@ describe('every start converts the live links into copies', () => {
     const custom = await createIngredient(owner.jwt, `Epazote criollo ${uuid().slice(0, 6)}`);
     const kept = await publish({
       name: 'Tamales para convertir',
+      videoUrl: 'https://youtu.be/dQw4w9WgXcQ',
       ingredients: [
         line(custom.uid, '2', 2, 1, globalUnit('Pieza').uid),
         line(globalIngredient('Sal').uid, '1', 1, 1, globalUnit('Pieza').uid),
@@ -347,6 +348,8 @@ describe('every start converts the live links into copies', () => {
       name: 'Tamales para convertir',
       visibility: 'private',
       isOwner: true,
+      // The video link travels with the copy.
+      videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
       copiedFrom: { recipeUid: kept.uid, authorName: owner.username },
     });
     expect(copy.uid).not.toBe(kept.uid);
@@ -359,7 +362,7 @@ describe('every start converts the live links into copies', () => {
     const planNow = feed.get(plan.uid)?.record as unknown as Plan;
     expect(planNow.version).toBe(plan.version + 1);
     expect(planNow.meals).toEqual([
-      { date: PLAN_DAY, mealType: 'comida', recipeUid: copy.uid, recipeName: kept.name },
+      { date: PLAN_DAY, mealType: 'comida', seq: 0, recipeUid: copy.uid, recipeName: kept.name },
     ]);
     const item = feed.get(list.items[0]!.uid)?.record as unknown as ShoppingListItem;
     expect(item.version).toBe(list.items[0]!.version + 1);

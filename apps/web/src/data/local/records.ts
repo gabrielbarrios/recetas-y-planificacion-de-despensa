@@ -8,7 +8,14 @@ import type {
   PlanType,
   UnitDimension,
 } from '@despensa/shared';
-import type { Plan, PlanFilters, Recipe, ShoppingList, ShoppingListItem } from '@despensa/types';
+import type {
+  Plan,
+  PlanFilters,
+  PlanMeal,
+  Recipe,
+  ShoppingList,
+  ShoppingListItem,
+} from '@despensa/types';
 
 /**
  * Shapes of the rows this app keeps in the local database, beyond the ones
@@ -68,7 +75,12 @@ export interface IngredientEntry {
  * Every recipe here is the user's own, including the copies saved from
  * somebody else's public recipes (`copiedFrom` set).
  */
-export type LocalRecipe = LocalRecord<Omit<Recipe, 'uid' | 'version' | 'updatedAt' | 'deletedAt'>>;
+export type LocalRecipe = LocalRecord<
+  Omit<Recipe, 'uid' | 'version' | 'updatedAt' | 'deletedAt' | 'videoUrl'> & {
+    /** Recipes stored before videos (TASKS O.4) lack it: missing reads as null. */
+    videoUrl?: string | null;
+  }
+>;
 
 /** Row of the `images` table on web: the picture is a Blob. */
 export type LocalImageRow = Omit<LocalImage, 'blob'> & { blob: Blob };
@@ -78,12 +90,22 @@ export type LocalImageRow = Omit<LocalImage, 'blob'> & { blob: Blob };
  * state. Each meal keeps the name its recipe had when it was assigned, so the
  * plan still reads when the recipe is gone.
  */
-export type LocalPlan = LocalRecord<Omit<Plan, 'uid' | 'version' | 'updatedAt' | 'deletedAt'>>;
+export type LocalPlan = LocalRecord<
+  Omit<Plan, 'uid' | 'version' | 'updatedAt' | 'deletedAt' | 'meals'> & {
+    /**
+     * Plans stored before slots had `seq` (repeated "Complemento") lack it:
+     * missing reads as 0.
+     */
+    meals: Array<Omit<PlanMeal, 'seq'> & { seq?: number }>;
+  }
+>;
 
 /** One slot of a plan being put together. */
 export interface PlanDraftMeal {
   date: PlanDate;
   mealType: string;
+  /** Which slot of that day and meal type (repeated "Complemento"); missing reads as 0. */
+  seq?: number;
   recipeUid: string | null;
 }
 

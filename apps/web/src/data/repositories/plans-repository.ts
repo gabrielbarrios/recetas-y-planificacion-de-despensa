@@ -2,6 +2,9 @@ import {
   MEAL_TYPE_KEYS,
   canRemovePlanSlot,
   planMealTypesOf,
+  planSlotKey,
+  planSlotSeq,
+  sortPlanMeals,
   type LocalStore,
   type PlanSlot,
   type TableName,
@@ -49,8 +52,10 @@ export class PlanRecipesUnavailableError extends Error {
 /** A meal of a plan as it is written: a slot and the recipe in it. */
 type SlotMeal = PlanSlot & { recipeUid: string | null };
 
-const slotKey = (slot: { date: string; mealType: string }): string =>
-  `${slot.date}|${slot.mealType}`;
+/** `date|mealType|seq`; plans stored before `seq` existed read it as 0. */
+const slotKey = planSlotKey;
+
+type StoredMeal = LocalPlan['meals'][number];
 
 /** The payload a stored plan stands for: what the server receives, without the copied names. */
 export function planPayload(plan: Pick<LocalPlan, keyof PlanData>): PlanInput {
@@ -69,6 +74,7 @@ export function planPayload(plan: Pick<LocalPlan, keyof PlanData>): PlanInput {
     meals: plan.meals.map((meal) => ({
       date: meal.date,
       mealType: meal.mealType as PlanInput['meals'][number]['mealType'],
+      seq: planSlotSeq(meal),
       recipeUid: meal.recipeUid,
     })),
   };
@@ -156,7 +162,7 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
     const key = slotKey(slot);
     return this.rewriteMeals(uid, (meals) => [
       ...meals.filter((meal) => slotKey(meal) !== key),
-      { date: slot.date, mealType: slot.mealType, recipeUid },
+      { date: slot.date, mealType: slot.mealType, seq: planSlotSeq(slot), recipeUid },
     ]);
   }
 
@@ -178,8 +184,8 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
   async removeMeal(
     uid: string,
     slot: PlanSlot,
-  ): Promise<{ plan: LocalPlan; removed: PlanMeal | null }> {
-    let removed: PlanMeal | null = null;
+  ): Promise<{ plan: LocalPlan; removed: StoredMeal | null }> {
+    let removed: StoredMeal | null = null;
     const plan = await this.rewriteMeals(uid, (meals, existing) => {
       if (!canRemovePlanSlot(meals, slot)) {
         if (meals.length <= 1) throw new LastPlanMealError();
@@ -209,6 +215,7 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
         payload.meals.map((meal) => ({
           date: meal.date,
           mealType: meal.mealType,
+          seq: meal.seq ?? 0,
           recipeUid: meal.recipeUid ?? null,
         })),
         existing,
@@ -218,7 +225,7 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
       const data = planDataSchema.parse({
         ...payload,
         mealTypes: mealTypes.length > 0 ? mealTypes : payload.mealTypes,
-        meals: sortMeals(meals, MEAL_TYPE_KEYS),
+        meals: sortPlanMeals(meals, MEAL_TYPE_KEYS),
       });
       await this.assertAvailable(tx, data, existing);
       const updated = await this.updateWithin(tx, uid, data);
@@ -254,7 +261,7 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
     );
     if (missing.length > 0) {
       throw new PlanRecipesUnavailableError(
-        missing.map((meal) => ({ date: meal.date, mealType: meal.mealType })),
+        missing.map((meal) => ({ date: meal.date, mealType: meal.mealType, seq: meal.seq })),
       );
     }
   }
@@ -274,7 +281,13 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
           : (names.get(meal.recipeUid) ??
             // The recipe is gone: the name it had when it was assigned stays.
             (before?.recipeUid === meal.recipeUid ? before.recipeName : null));
-      return { date: meal.date, mealType: meal.mealType, recipeUid: meal.recipeUid, recipeName };
+      return {
+        date: meal.date,
+        mealType: meal.mealType,
+        seq: meal.seq,
+        recipeUid: meal.recipeUid,
+        recipeName,
+      };
     });
     return {
       name: data.name,
@@ -286,19 +299,4 @@ export class PlansRepository extends SyncedRepository<PlanData, PlanContent> {
       meals,
     };
   }
-}
-
-/** Day by day and, inside a day, in the order of the plan's meal types. */
-function sortMeals<T extends { date: string; mealType: string }>(
-  meals: readonly T[],
-  mealTypes: readonly string[],
-): T[] {
-  const position = new Map(mealTypes.map((mealType, index) => [mealType, index]));
-  return meals
-    .slice()
-    .sort(
-      (a, b) =>
-        (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) ||
-        (position.get(a.mealType) ?? 0) - (position.get(b.mealType) ?? 0),
-    );
 }

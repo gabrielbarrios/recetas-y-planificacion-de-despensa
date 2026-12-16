@@ -46,11 +46,18 @@ export class CatalogService {
     this.now = options.now ?? (() => new Date());
   }
 
-  /** Writes the bundled catalog the first time an account is opened on this device. */
+  /**
+   * Writes the bundled catalog the first time an account is opened on this
+   * device, and again when the app brings a newer one than the device has
+   * (a new meal type such as "Complemento" shows up without waiting for the
+   * next fetch). A catalog from the server at least as new is left alone.
+   */
   async seed(): Promise<boolean> {
     return this.store.transaction(TABLES, async (tx) => {
       const version = await tx.get<MetaRow<number>>('meta', META_KEYS.catalogVersion);
-      if (typeof version?.value === 'number') return false;
+      if (typeof version?.value === 'number' && version.value >= CATALOG_SEED_VERSION) {
+        return false;
+      }
       await this.replaceGlobals(tx, {
         catalogVersion: CATALOG_SEED_VERSION,
         mealTypes: [...MEAL_TYPE_SEED],

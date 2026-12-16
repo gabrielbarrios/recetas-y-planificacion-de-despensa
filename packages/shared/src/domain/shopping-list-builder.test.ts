@@ -233,6 +233,25 @@ describe('buildShoppingList: sums', () => {
     expect(lines[0]?.sources).toHaveLength(3);
   });
 
+  it('two complementos of the same day are two sources and both count', () => {
+    const salsa = recipe('Salsa', line('Jitomate', '1', 'Pieza'));
+    const guac = recipe('Guacamole', line('Jitomate', '1', 'Pieza'));
+
+    const lines = build(
+      [salsa, guac],
+      [
+        { date: '2026-12-07', mealType: 'complemento', recipeUid: salsa.uid },
+        { date: '2026-12-07', mealType: 'complemento', recipeUid: guac.uid },
+        // The same recipe twice on one day also counts twice.
+        { date: '2026-12-08', mealType: 'complemento', recipeUid: salsa.uid },
+        { date: '2026-12-08', mealType: 'complemento', recipeUid: salsa.uid },
+      ],
+    );
+
+    expect(read(lines)).toEqual(['4 piezas de jitomate']);
+    expect(lines[0]?.sources).toHaveLength(4);
+  });
+
   it('amounts are taken as written, whatever the servings of the recipe (Q-02)', () => {
     const family = { ...recipe('Arroz', line('Arroz', '2', 'Taza')), servings: 12 };
 

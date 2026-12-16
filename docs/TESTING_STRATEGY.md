@@ -157,7 +157,7 @@ Instalación del APK, primer arranque sin red tras haber iniciado sesión, cáma
 
 - Auditoría de dependencias (`pnpm audit`) sin vulnerabilidades críticas o altas sin plan.
 - Revisión de cabeceras, CORS, exposición de campos y mensajes de error.
-- Tiempo de carga inicial y de apertura sin red; listado con cientos de recetas; lista de compras de un plan de 31 días con 10 tipos de comida.
+- Tiempo de carga inicial y de apertura sin red; listado con cientos de recetas; lista de compras de un plan de 31 días con 11 tipos de comida.
 
 ## 10. Definición de terminado
 

@@ -20,7 +20,7 @@ export const PLAN_KEYS = [
   'version',
 ];
 
-export const PLAN_MEAL_KEYS = ['date', 'mealType', 'recipeName', 'recipeUid'];
+export const PLAN_MEAL_KEYS = ['date', 'mealType', 'recipeName', 'recipeUid', 'seq'];
 
 export interface PlanWriteOptions {
   uid?: string;
@@ -58,9 +58,16 @@ export const deletePlan = (
     ...(baseVersion === null ? {} : { query: { baseVersion } }),
   });
 
-export const meal = (date: string, mealType: string, recipeUid: string | null = null) => ({
+/** One slot as the client sends it; `seq` is left out (it defaults to 0) unless given. */
+export const meal = (
+  date: string,
+  mealType: string,
+  recipeUid: string | null = null,
+  seq?: number,
+) => ({
   date,
   mealType,
+  ...(seq === undefined ? {} : { seq }),
   recipeUid,
 });
 

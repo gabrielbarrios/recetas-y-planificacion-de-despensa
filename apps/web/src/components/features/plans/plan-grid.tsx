@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  PLAN_LIMITS,
   addPlanSlot,
   canRemovePlanSlot,
   formatDayName,
@@ -9,7 +10,9 @@ import {
   hasSlotAlternative,
   listPlanDates,
   missingMealTypes,
+  planSlotKey,
   replacePlanSlot,
+  restorablePlanSlot,
   sortPlanMeals,
   type GeneratedMeal,
   type PlanGeneratorFilters,
@@ -17,7 +20,7 @@ import {
 } from '@despensa/shared';
 import { ChevronDown, CircleAlert, CircleMinus, Plus, Search, Shuffle } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Badge,
   Button,
@@ -39,6 +42,8 @@ import {
   mealTypeName,
   removeSlotLabel,
   slotLabel,
+  slotNumber,
+  slotTitle,
   type MealTypeNames,
 } from './plan-text';
 import { RecipePickerDialog } from './recipe-picker-dialog';
@@ -85,10 +90,14 @@ const THUMBNAILS = [
   'bg-card-6',
 ] as const;
 
-const slotKey = (slot: PlanSlot): string => `${slot.date}|${slot.mealType}`;
+const slotKey = planSlotKey;
 
 interface SlotView {
   slot: PlanSlot;
+  /** «Complemento 2»: the meal type, numbered when the day has several of it. */
+  title: string;
+  /** Position among the slots of its day and meal type, from 1; null when it is the only one. */
+  number: number | null;
   label: string;
   recipeUid: string | null;
   /** The recipe, when the user can still use it. */
@@ -267,20 +276,34 @@ export function PlanGrid({
     [meals, startDate, endDate, columnOrder],
   );
   const generated = useMemo<GeneratedMeal[]>(
-    () => normalized.map(({ date, mealType, recipeUid }) => ({ date, mealType, recipeUid })),
+    () =>
+      normalized.map(({ date, mealType, seq, recipeUid }) => ({
+        date,
+        mealType,
+        seq: seq ?? 0,
+        recipeUid,
+      })),
     [normalized],
   );
+  /** The latest slots, for "Deshacer", which may run after other changes. */
+  const latest = useRef(generated);
+  useEffect(() => {
+    latest.current = generated;
+  }, [generated]);
 
   const views = useMemo(
     () =>
       new Map(
         normalized.map((meal): [string, SlotView] => {
-          const slot = { date: meal.date, mealType: meal.mealType };
+          const slot = { date: meal.date, mealType: meal.mealType, seq: meal.seq ?? 0 };
+          const number = slotNumber(normalized, slot);
           return [
             slotKey(slot),
             {
               slot,
-              label: slotLabel(slot, mealTypeNames),
+              title: slotTitle(slot, mealTypeNames, number),
+              number,
+              label: slotLabel(slot, mealTypeNames, number),
               recipeUid: meal.recipeUid,
               recipe: meal.recipeUid ? (byUid.get(meal.recipeUid) ?? null) : null,
               savedName: meal.recipeName ?? null,
@@ -325,8 +348,8 @@ export function PlanGrid({
     }
   };
 
-  const shuffle = (slot: PlanSlot) => {
-    const label = slotLabel(slot, mealTypeNames);
+  const shuffle = (view: SlotView) => {
+    const { slot, label } = view;
     const result = replacePlanSlot({
       meals: generated,
       slot,
@@ -347,17 +370,22 @@ export function PlanGrid({
     );
   };
 
-  /** "Agregar comida": the new slot gets a recipe the way "Generar otra" picks one. */
-  const add = async (slot: PlanSlot) => {
-    const label = slotLabel(slot, mealTypeNames);
+  /**
+   * "Agregar comida": the new slot gets a recipe the way "Generar otra" picks
+   * one. A repeatable meal type the day already has ("Complemento") gets one
+   * more slot, after the ones it has.
+   */
+  const add = async (request: PlanSlot) => {
     const result = addPlanSlot({
       meals: generated,
-      slot,
+      slot: request,
       mealTypeOrder: columnOrder,
       candidates: recipes,
       filters,
     });
-    if (!result.added) return;
+    const slot = result.slot;
+    if (!result.added || !slot) return;
+    const label = slotLabel(slot, mealTypeNames, slotNumber(result.meals, slot));
     try {
       await onAdd(slot, result.recipeUid);
     } catch {
@@ -391,14 +419,24 @@ export function PlanGrid({
       return;
     }
     setFocusTarget(`[data-add-meal="${slot.date}"]`);
-    const removedText = removeSlotLabel(slot, mealTypeNames).replace(/^Quitar /, '');
+    const removedText = removeSlotLabel(slot, mealTypeNames, view.number).replace(/^Quitar /, '');
     showToast({
       variant: 'info',
       message: `Se quitó ${removedText}`,
       action: {
         label: 'Deshacer',
         onAction: () => {
-          void Promise.resolve(onAdd(slot, recipeUid))
+          // Back to the same slot; a "Complemento" whose seq was taken meanwhile
+          // comes back after the others of its day.
+          const target = restorablePlanSlot(latest.current, slot);
+          if (!target) {
+            showToast({
+              variant: 'error',
+              message: `No pudimos volver a agregar esa comida: ese día ya tiene ${PLAN_LIMITS.maxRepeatsPerDay} de ese tipo. Quita uno primero.`,
+            });
+            return;
+          }
+          void Promise.resolve(onAdd(target, recipeUid))
             .then(() => announce(`Se volvió a agregar ${view.label}`))
             .catch(() =>
               showToast({
@@ -412,21 +450,26 @@ export function PlanGrid({
   };
 
   const canRemove = normalized.length > 1;
-  const slotOf = (date: string, mealType: string): SlotView | undefined =>
-    views.get(slotKey({ date, mealType }));
+  /** The slots of that day and meal type, by seq; empty when the day does not have it. */
+  const slotsOf = (date: string, mealType: string): SlotView[] =>
+    normalized.flatMap((meal) =>
+      meal.date === date && meal.mealType === mealType
+        ? (views.get(slotKey({ date, mealType, seq: meal.seq ?? 0 })) ?? [])
+        : [],
+    );
   const missingOn = (date: string) => missingMealTypes(normalized, date, catalogOrder);
   const renderSlot = (view: SlotView, compact: boolean) => (
     <Slot
       view={view}
       compact={compact}
       imageUrl={view.recipe ? (images.get(view.recipe.uid) ?? null) : null}
-      removeLabel={removeSlotLabel(view.slot, mealTypeNames)}
+      removeLabel={removeSlotLabel(view.slot, mealTypeNames, view.number)}
       canRemove={canRemove && canRemovePlanSlot(normalized, view.slot)}
       onSearch={() => {
         setPicking(view.slot);
         setPickerOpen(true);
       }}
-      onShuffle={() => shuffle(view.slot)}
+      onShuffle={() => shuffle(view)}
       onRemove={() => void remove(view)}
     />
   );
@@ -496,11 +539,24 @@ export function PlanGrid({
                     <span className="block font-normal">{renderAddMeal(date, true)}</span>
                   </th>
                   {mealTypes.map((key) => {
-                    const view = slotOf(date, key);
+                    const cell = slotsOf(date, key);
                     return (
                       <td key={key} className="min-w-42 border-l border-line p-3 align-top">
-                        {view ? (
-                          renderSlot(view, true)
+                        {cell.length === 1 ? (
+                          renderSlot(cell[0] as SlotView, true)
+                        ) : cell.length > 1 ? (
+                          // Several slots of one meal type ("Complemento"): numbered, one under another.
+                          <ul className="flex flex-col gap-3">
+                            {cell.map((view) => (
+                              <li
+                                key={slotKey(view.slot)}
+                                className="flex flex-col gap-1 border-b border-line pb-3 last:border-b-0 last:pb-0"
+                              >
+                                <p className="text-xs font-semibold text-fg-muted">{view.title}</p>
+                                {renderSlot(view, true)}
+                              </li>
+                            ))}
+                          </ul>
                         ) : (
                           // The day does not have this meal: a dashed cell to add it.
                           <div className="flex min-h-12 items-center rounded-sm border border-dashed border-control px-2">
@@ -528,9 +584,8 @@ export function PlanGrid({
         <Agenda
           dates={dates}
           mealTypes={mealTypes}
-          mealTypeNames={mealTypeNames}
           today={today}
-          slotOf={slotOf}
+          slotsOf={slotsOf}
           renderSlot={(view) => renderSlot(view, false)}
           renderAddMeal={(date) => renderAddMeal(date, false)}
         />
@@ -590,10 +645,9 @@ export function PlanGrid({
 interface AgendaProps {
   dates: readonly string[];
   mealTypes: readonly string[];
-  mealTypeNames: MealTypeNames;
   today: string;
-  /** Undefined when the day does not have that meal. */
-  slotOf: (date: string, mealType: string) => SlotView | undefined;
+  /** Empty when the day does not have that meal; several for a repeated "Complemento". */
+  slotsOf: (date: string, mealType: string) => SlotView[];
   renderSlot: (view: SlotView) => ReactNode;
   renderAddMeal: (date: string) => ReactNode;
 }
@@ -602,15 +656,7 @@ interface AgendaProps {
 const ALL_OPEN_UP_TO = 7;
 
 /** Narrow screens: one block per day, its meals as a list. */
-function Agenda({
-  dates,
-  mealTypes,
-  mealTypeNames,
-  today,
-  slotOf,
-  renderSlot,
-  renderAddMeal,
-}: AgendaProps) {
+function Agenda({ dates, mealTypes, today, slotsOf, renderSlot, renderAddMeal }: AgendaProps) {
   const collapsible = dates.length > ALL_OPEN_UP_TO;
   const [open, setOpen] = useState<ReadonlySet<string>>(() => {
     if (!collapsible) return new Set(dates);
@@ -643,7 +689,7 @@ function Agenda({
       ) : null}
       {dates.map((date) => {
         const expanded = isOpen(date);
-        const dayViews = mealTypes.flatMap((key) => slotOf(date, key) ?? []);
+        const dayViews = mealTypes.flatMap((key) => slotsOf(date, key));
         const filled = dayViews.filter((view) => view.recipeUid !== null).length;
         const heading = capitalize(formatDayName(date));
         const panelId = `plan-day-${date}`;
@@ -693,12 +739,12 @@ function Agenda({
                 <ul>
                   {dayViews.map((view) => (
                     <li
-                      key={view.slot.mealType}
+                      key={slotKey(view.slot)}
                       className="border-b border-line px-4 py-3 last:border-b-0"
                     >
                       <div role="group" aria-label={view.label} className="flex flex-col gap-1.5">
                         <p className="text-xs font-semibold tracking-wide text-fg-muted uppercase">
-                          {mealTypeName(mealTypeNames, view.slot.mealType)}
+                          {view.title}
                         </p>
                         {renderSlot(view)}
                       </div>

@@ -98,6 +98,10 @@
       "multiple": false,
       "allowedTypes": ["images"]
     },
+    "videoUrl": {
+      "type": "string",
+      "maxLength": 300
+    },
     "copiedFromUid": {
       "type": "string",
       "maxLength": 36

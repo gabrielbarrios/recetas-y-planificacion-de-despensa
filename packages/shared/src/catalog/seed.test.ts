@@ -27,7 +27,7 @@ describe('catalog seed', () => {
     expect(CATALOG_SEED_VERSION).toBeGreaterThan(0);
   });
 
-  it('holds the ten meal types ordered by time of day (Q-11)', () => {
+  it('holds the meal types ordered by time of day (Q-11), Complemento last', () => {
     expect(MEAL_TYPE_SEED.map((mealType) => mealType.key)).toEqual([
       'desayuno',
       'almuerzo',
@@ -39,9 +39,10 @@ describe('catalog seed', () => {
       'colacion',
       'postre',
       'botana',
+      'complemento',
     ]);
     expect(MEAL_TYPE_SEED.map((mealType) => mealType.sortOrder)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     ]);
     expect(MEAL_TYPE_KEYS).toEqual(MEAL_TYPE_SEED.map((mealType) => mealType.key));
     expect(duplicates(MEAL_TYPE_SEED.map((mealType) => normalizeName(mealType.name)))).toEqual([]);

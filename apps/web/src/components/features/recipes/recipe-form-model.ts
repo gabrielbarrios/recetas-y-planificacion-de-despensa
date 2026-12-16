@@ -37,6 +37,8 @@ export interface RecipeFormValues {
   cost: RecipeCost | '';
   ingredients: IngredientRowValues[];
   steps: StepItem[];
+  /** YouTube link as typed; '' = no video. */
+  videoUrl: string;
 }
 
 export type RowField = 'ingredient' | 'quantity' | 'unit' | 'store';
@@ -52,6 +54,7 @@ export interface RecipeFormErrors {
   rows: Array<Partial<Record<RowField, string>>>;
   steps?: string;
   stepTexts: Array<string | undefined>;
+  videoUrl?: string;
 }
 
 const EMPTY: ComboBoxValue = { text: '', uid: null };
@@ -71,6 +74,7 @@ export function emptyRecipeForm(createId: () => string): RecipeFormValues {
     cost: '',
     ingredients: [emptyRow(createId())],
     steps: [{ id: createId(), text: '' }],
+    videoUrl: '',
   };
 }
 
@@ -102,7 +106,20 @@ export function recipeToForm(
       };
     }),
     steps: recipe.steps.map((step) => ({ id: createId(), text: step.text })),
+    videoUrl: recipe.videoUrl ?? '',
   };
+}
+
+const videoUrlSchema = recipeDataSchema.shape.videoUrl;
+
+/**
+ * The YouTube link the way it will be saved (`https://www.youtube.com/watch?v=<id>`),
+ * '' for no video, or the error the shared schema gives for anything else.
+ */
+export function checkVideoUrl(text: string): { value: string } | { error: string } {
+  const parsed = videoUrlSchema.safeParse(text);
+  if (parsed.success) return { value: parsed.data ?? '' };
+  return { error: parsed.error.issues[0]?.message ?? 'Revisa el enlace del video.' };
 }
 
 // A reference the shared schema accepts; the real ones are resolved on save.
@@ -154,6 +171,7 @@ export function validateRecipeForm(values: RecipeFormValues): RecipeFormErrors |
       storeUid: null,
     })),
     steps: values.steps.map((step) => ({ text: step.text })),
+    videoUrl: values.videoUrl,
   };
   const parsed = recipeDataSchema.safeParse(candidate);
   if (!parsed.success) {
@@ -167,6 +185,7 @@ export function validateRecipeForm(values: RecipeFormValues): RecipeFormErrors |
             : issue.message;
       } else if (field === 'steps') errors.steps ??= issue.message;
       else if (field === 'ingredients') errors.ingredients ??= issue.message;
+      else if (field === 'videoUrl') errors.videoUrl ??= issue.message;
       else if (
         field === 'name' ||
         field === 'servings' ||
@@ -233,6 +252,8 @@ export function formToDraft(values: RecipeFormValues): RecipeDraft {
       };
     }),
     steps: values.steps.map((step) => ({ text: step.text })),
+    // The shared schema turns any accepted form into the canonical link on save.
+    videoUrl: values.videoUrl.trim() || null,
   };
 }
 
@@ -249,6 +270,7 @@ export const FIELD_IDS = {
   steps: 'receta-pasos',
   row: (index: number, field: RowField) => `receta-ingrediente-${index}-${field}`,
   step: (index: number) => `receta-paso-${index}`,
+  videoUrl: 'receta-video',
 } as const;
 
 /** "Escribe una cantidad." → "escribe una cantidad" (after "Ingrediente 2: "). */
@@ -282,6 +304,7 @@ export function summarize(errors: RecipeFormErrors | null): SummaryItem[] {
   errors.stepTexts.forEach((message, index) => {
     if (message) add(FIELD_IDS.step(index), `Paso ${index + 1}: ${asClause(message)}`);
   });
+  add(FIELD_IDS.videoUrl, errors.videoUrl);
   return items;
 }
 

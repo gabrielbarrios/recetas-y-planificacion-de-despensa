@@ -19,10 +19,10 @@ import {
   mealTypesWithoutCandidates,
   planEndDate,
   planMealTypesOf,
+  planSlotKey,
   proposePlanName,
   sortPlanMeals,
   type GeneratePlanResult,
-  type PlanSlot,
   type PlanType,
   type RecipeCost,
   type RecipeDifficulty,
@@ -157,7 +157,7 @@ function validate(config: PlanDraftConfig): FieldErrors {
   return errors;
 }
 
-const slotKey = (slot: PlanSlot): string => `${slot.date}|${slot.mealType}`;
+const slotKey = planSlotKey;
 
 type MealsRange = NonNullable<PlanDraft['mealsFor']>;
 
@@ -186,7 +186,7 @@ function mealsMatch(
   const sameRange = mealsFor
     ? mealsFor.startDate === config.startDate && mealsFor.endDate === config.endDate
     : dates.every((date) => meals.some((meal) => meal.date === date));
-  const slots = new Set(meals.map((meal) => `${meal.date}|${meal.mealType}`));
+  const slots = new Set(meals.map(slotKey));
   const used = new Set(meals.map((meal) => meal.mealType));
   return (
     sameRange &&
@@ -574,7 +574,10 @@ function PlanWizard({ initialDraft, recipes, mealTypes, focusOnMount }: PlanWiza
           onAdd={(slot, recipeUid) => {
             writeMeals((current) => [
               ...current.filter((meal) => slotKey(meal) !== slotKey(slot)),
-              { date: slot.date, mealType: slot.mealType, recipeUid },
+              // Only a repeated slot ("Complemento") carries its seq; missing reads as 0.
+              slot.seq
+                ? { date: slot.date, mealType: slot.mealType, seq: slot.seq, recipeUid }
+                : { date: slot.date, mealType: slot.mealType, recipeUid },
             ]);
           }}
           onRemove={(slot) => {

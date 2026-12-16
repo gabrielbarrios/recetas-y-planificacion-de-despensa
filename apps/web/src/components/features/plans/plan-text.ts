@@ -13,14 +13,46 @@ export function mealTypeName(names: MealTypeNames, key: string): string {
   return names.get(key) ?? key;
 }
 
-/** «Comida del lunes 7 de diciembre»: how a slot is named to the user and to screen readers. */
-export function slotLabel(slot: PlanSlot, names: MealTypeNames): string {
-  return `${mealTypeName(names, slot.mealType)} del ${formatDayName(slot.date)}`;
+/**
+ * «Complemento 2»: the meal type of a slot, numbered when its day has more
+ * than one slot of that type (`number` is its position among them, from 1;
+ * null or undefined when it is the only one).
+ */
+export function slotTitle(slot: PlanSlot, names: MealTypeNames, number?: number | null): string {
+  const name = mealTypeName(names, slot.mealType);
+  return number ? `${name} ${number}` : name;
+}
+
+/**
+ * «Comida del lunes 7 de diciembre», «Complemento 2 del lunes 7 de
+ * diciembre»: how a slot is named to the user and to screen readers.
+ */
+export function slotLabel(slot: PlanSlot, names: MealTypeNames, number?: number | null): string {
+  return `${slotTitle(slot, names, number)} del ${formatDayName(slot.date)}`;
 }
 
 /** «Quitar postre del viernes 11 de diciembre»: the name of "Quitar" in a slot. */
-export function removeSlotLabel(slot: PlanSlot, names: MealTypeNames): string {
-  return `Quitar ${mealTypeName(names, slot.mealType).toLocaleLowerCase('es-MX')} del ${formatDayName(slot.date)}`;
+export function removeSlotLabel(
+  slot: PlanSlot,
+  names: MealTypeNames,
+  number?: number | null,
+): string {
+  return `Quitar ${slotTitle(slot, names, number).toLocaleLowerCase('es-MX')} del ${formatDayName(slot.date)}`;
+}
+
+/**
+ * The number that tells a slot apart from the others of its day and meal
+ * type (repeated "Complemento"): its position by seq, from 1. Null when it is
+ * the only one, so a single slot keeps its plain name.
+ */
+export function slotNumber(meals: readonly PlanSlot[], slot: PlanSlot): number | null {
+  const siblings = meals
+    .filter((meal) => meal.date === slot.date && meal.mealType === slot.mealType)
+    .map((meal) => meal.seq ?? 0)
+    .sort((a, b) => a - b);
+  if (siblings.length < 2) return null;
+  const at = siblings.indexOf(slot.seq ?? 0);
+  return at < 0 ? null : at + 1;
 }
 
 /**

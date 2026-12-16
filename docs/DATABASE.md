@@ -42,7 +42,7 @@ erDiagram
 | `RecipeIngredients`, `RecipeSteps` | Componentes repetibles de `recipe` | Filas independientes y ordenadas, pero la receta se versiona y autoriza como una unidad |
 | `PantryPlanMeals` | Componente repetible de `pantry-plan` | Igual |
 | `SynchronizationMetadata` | `sync-state` (una fila por usuario) | Guarda la secuencia de cambios del usuario |
-| (no listado) | `meal-type` | Catálogo fijo de los 10 tipos de comida, relacionable y filtrable |
+| (no listado) | `meal-type` | Catálogo fijo de los 11 tipos de comida, relacionable y filtrable |
 
 ## 3. Campos comunes de los registros sincronizables
 
@@ -103,6 +103,7 @@ Tabla `up_users`. Campos de Strapi: `username` (único, requerido), `email` (ún
 | `ingredients` | componente repetible `recipe.ingredient` | Sí | Mínimo 1, máximo 100 |
 | `steps` | componente repetible `recipe.step` | Sí | Mínimo 1, máximo 100 |
 | `image` | media (una imagen) | No | JPEG, PNG o WebP; máx. 5 MB |
+| `videoUrl` | texto, máx. 300, columna `video_url` | No | Video de YouTube (TASKS O.4), siempre en la forma canónica `https://www.youtube.com/watch?v=<id>`; `null` si no tiene. Las copias lo conservan |
 | `nameNormalized` | texto | — | Derivado con `normalizeName`: minúsculas y sin acentos. Sobre él busca `GET /recipes/public` |
 | `copiedFromUid` | texto (UUID), columna `copied_from_uid` | No | En una copia (API_SPECIFICATION §6): `uid` de la receta copiada. Copia, no relación: sobrevive a que el autor la elimine. Lo pone solo el servidor y ningún `PUT` lo cambia |
 | `copiedFromAuthor` | texto, columna `copied_from_author` | No | `username` del autor de la receta copiada, al copiarla |
@@ -158,8 +159,9 @@ Tabla `meal_types`. Catálogo fijo, sembrado al arrancar, solo lectura. Sin ruta
 | `colacion` | Colación / Snack | 8 |
 | `postre` | Postre | 9 |
 | `botana` | Botana | 10 |
+| `complemento` | Complemento | 11 |
 
-Campos: `key` (único, columna `key`), `name`, `sortOrder` (`sort_order`). El orden es por momento del día (decisión de la duda Q-11), no el de la lista del requerimiento. La fuente es `MEAL_TYPE_SEED` de `packages/shared`.
+Campos: `key` (único, columna `key`), `name`, `sortOrder` (`sort_order`). El orden es por momento del día (decisión de la duda Q-11), no el de la lista del requerimiento. La fuente es `MEAL_TYPE_SEED` de `packages/shared`. `complemento` llegó con la semilla 2 (dic 2026): en una base existente lo inserta el arranque, porque `seedVersion` guardado (1) difiere de `CATALOG_SEED_VERSION` (2). Es el único tipo repetible (`REPEATABLE_MEAL_TYPES`): un plan puede tener varios complementos el mismo día (ver `plan.meal`).
 
 ### ingredient
 
@@ -183,7 +185,7 @@ Unicidad (índices de §5): `name_normalized` único entre globales; `(owner_id,
 
 **Promoción al catálogo general.** `GET /despensa/moderation/custom-names` (API de administración, solo Super Admin; API_SPECIFICATION §12) lista los `nameNormalized` personalizados vivos y activos usados por varios usuarios distintos, ordenados por número de usuarios. `POST /despensa/moderation/promote` crea el global y marca los personalizados con ese nombre como `merged` con `mergedInto`, incrementando su `version` y su `changeSeq` y el `catalogVersion`. Las recetas siguen apuntando al personalizado, que sigue siendo utilizable, hasta que una tarea de mantenimiento (aún inexistente) las reasigne. No hay promoción automática ni página en el panel.
 
-**Semilla y `catalogVersion`.** Los globales, las unidades y los tipos de comida salen de `packages/shared/src/catalog/seed.ts` (10 tipos de comida, 29 unidades, 186 ingredientes) y los aplica `apps/backend/src/catalog/seed.ts` en el `bootstrap`, bajo el mismo bloqueo consultivo que los índices:
+**Semilla y `catalogVersion`.** Los globales, las unidades y los tipos de comida salen de `packages/shared/src/catalog/seed.ts` (11 tipos de comida, 29 unidades, 186 ingredientes; semilla 2) y los aplica `apps/backend/src/catalog/seed.ts` en el `bootstrap`, bajo el mismo bloqueo consultivo que los índices:
 
 - El estado vive en `strapi_core_store_settings`, clave `api_despensa_catalog`: `{ seedVersion, catalogVersion }`.
 - Solo se aplica cuando `seedVersion` difiere de `CATALOG_SEED_VERSION` (o no hay estado): un reinicio normal no lee ni escribe ninguna fila del catálogo.
@@ -270,11 +272,12 @@ Más los campos comunes. Solo se guardan planes aceptados; el borrador vive en e
 |---|---|---|---|
 | `date` | `date` | fecha | Entre `startDate` y `endDate` |
 | `mealType` | `meal_type_id` | relación a `meal-type` (`useJoinTable: false`) | Uno de los del plan |
+| `seq` | `seq` | entero, por defecto 0 | Posición del espacio entre los del mismo día y tipo: `0` en los tipos que van una vez al día; de `0` a `4` (`PLAN_LIMITS.maxRepeatsPerDay - 1`) en los repetibles (`complemento`). Respaldado por un `CHECK` (§5). Una fila anterior a la columna se rellena con `0` al arrancar y, mientras tanto, se lee como `0` |
 | `recipe` | `recipe_id` | relación a `recipe` (`useJoinTable: false`), nulo | Propia, o guardada y pública, al asignarla. Nulo si el espacio quedó vacío. No se usa para leer: las respuestas salen de las dos copias siguientes |
 | `recipeUid` | `recipe_uid` | UUID, nulo | Copia del identificador, sobrevive al borrado de la receta |
 | `recipeName` | `recipe_name` | texto, máx. 120, nulo | Copia del nombre al asignar; la pone siempre el servidor |
 
-Único `(date, mealType)` dentro de un plan (validado por el esquema, no por un índice: las filas del componente no llevan el plan).
+Único `(date, mealType, seq)` dentro de un plan (validado por el esquema, no por un índice: las filas del componente no llevan el plan).
 
 Cada `PUT` reemplaza todas las comidas del plan. Igual que los ingredientes de una receta (ARCHITECTURE D-10), las filas se escriben con un `INSERT` de varias filas en `components_plan_meals` y otro en `pantry_plans_cmps` (`src/plans/meals.ts`): cuatro sentencias sea cual sea el número de comidas. El arranque comprueba con `assertPlanLayout` que Strapi sigue generando esas tablas y columnas.
 
@@ -410,6 +413,7 @@ La sincronización de schema de Strapi solo elimina los índices que ella misma 
 | `components_recipe_ingredients` | `components_recipe_ingredients_quantity_ck` | `CHECK (quantity_num > 0 AND quantity_den > 0)` | Integridad de las cantidades |
 | `pantry_plans` | `pantry_plans_uid_uq`, `pantry_plans_owner_change_seq_idx` | Comunes a toda tabla sincronizable | Acceso por identificador; feed de cambios |
 | `pantry_plans` | `pantry_plans_dates_ck` | `CHECK (end_date >= start_date AND end_date <= start_date + 30)` | Un plan no va hacia atrás ni dura más de 31 días |
+| `components_plan_meals` | `components_plan_meals_seq_ck` | `CHECK (seq >= 0 AND seq <= 4)` | Hasta cinco espacios por día y tipo repetible. Un `NULL` pasa a propósito (filas de la versión anterior durante un despliegue); el arranque rellena los nulos con `0` antes de crearla. Si cambia `maxRepeatsPerDay` hay que reemplazarla a mano: se crea una sola vez por nombre |
 | `shopping_lists`, `shopping_list_items` | `<tabla>_uid_uq`, `<tabla>_owner_change_seq_idx` | Comunes a toda tabla sincronizable | Acceso por identificador; feed de cambios |
 | `shopping_lists` | `shopping_lists_plan_live_uq` | `UNIQUE (plan_id) WHERE deleted_at IS NULL` | Una lista viva por plan |
 | `shopping_lists` | `shopping_lists_share_token_hash_uq` | `UNIQUE (share_token_hash) WHERE share_token_hash IS NOT NULL` | Abrir una lista compartida por el hash de su token |
@@ -463,7 +467,7 @@ Migración de datos del 14 dic 2026 (`apps/backend/src/recipes/migrate-saved.ts`
 Por cada `saved-recipe` vivo, en orden de `id` y por lotes de 100, en **una transacción por enlace** con el bloqueo del usuario que guardó:
 
 1. Se vuelve a leer el enlace bajo el bloqueo; si ya no está vivo (otro proceso lo convirtió) se salta.
-2. Si la receta sigue **pública, viva, de otro usuario existente**: se crea la copia con las mismas reglas que `POST /recipes/:uid/copies` (sin tiendas, imagen duplicada, personalizados del autor resueltos en el catálogo del usuario, `copiedFrom`), con `uid` = UUID v5 del `uid` del enlace (determinista: una corrida interrumpida y repetida encuentra su copia). Si el usuario ya tenía una copia viva de esa receta, se reutiliza.
+2. Si la receta sigue **pública, viva, de otro usuario existente**: se crea la copia con las mismas reglas que `POST /recipes/:uid/copies` (sin tiendas, con el mismo video, imagen duplicada, personalizados del autor resueltos en el catálogo del usuario, `copiedFrom`), con `uid` = UUID v5 del `uid` del enlace (determinista: una corrida interrumpida y repetida encuentra su copia). Si el usuario ya tenía una copia viva de esa receta, se reutiliza.
 3. Los **planes vivos** del usuario cuyas comidas tienen `recipe_uid` = la original pasan a la copia (`recipe_id` y `recipe_uid`; `recipe_name` se conserva), y cada plan afectado toma `version + 1` y su `changeSeq`.
 4. Los **productos vivos** de sus listas cuyos `sources` mencionan la original pasan a mencionar la copia (mismo `version + 1` y `changeSeq` por producto), para que lista y plan sigan de acuerdo.
 5. El enlace se elimina lógicamente (`version + 1`, `changeSeq`).

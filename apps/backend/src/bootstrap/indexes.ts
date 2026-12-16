@@ -8,7 +8,7 @@ import {
   UNITS_TABLE,
 } from '../catalog/models';
 import { assertPlanLayout } from '../plans/meals';
-import { PANTRY_PLANS_TABLE } from '../plans/models';
+import { PANTRY_PLANS_TABLE, PLAN_MEALS_TABLE } from '../plans/models';
 import { assertRecipeLayout } from '../recipes/components';
 import { RECIPE_COPY_INDEX } from '../recipes/copy';
 import { PUBLIC_LIVE_SQL } from '../recipes/public';
@@ -218,6 +218,15 @@ const CHECKS: CheckDefinition[] = [
     table: PANTRY_PLANS_TABLE,
     expression: 'end_date >= start_date AND end_date <= start_date + 30',
   },
+  // Position of a slot among those of its day and meal type
+  // (PLAN_LIMITS.maxRepeatsPerDay). A null passes, like the origin check
+  // below: a previous release still inserts slots without the column during
+  // a rolling deploy, and they read as 0.
+  {
+    name: 'components_plan_meals_seq_ck',
+    table: PLAN_MEALS_TABLE,
+    expression: 'seq >= 0 AND seq <= 4',
+  },
   {
     name: 'shopping_list_items_quantity_ck',
     table: SHOPPING_LIST_ITEMS_TABLE,
@@ -252,6 +261,17 @@ async function backfillShoppingItems(strapi: Core.Strapi, trx: SqlExecutor): Pro
   if (filled > 0) {
     strapi.log.info(`Shopping list products: filled origin and excluded on ${filled} rows`);
   }
+}
+
+/**
+ * Gives `seq` to the plan slots stored before the column existed (Strapi adds
+ * it empty): each was the only slot of its day and meal type, so 0. After the
+ * first start it matches no row.
+ */
+async function backfillPlanMeals(strapi: Core.Strapi, trx: SqlExecutor): Promise<void> {
+  const result = await trx.raw(`UPDATE ${PLAN_MEALS_TABLE} SET seq = 0 WHERE seq IS NULL`);
+  const filled = Number((result as { rowCount?: number | null }).rowCount ?? 0);
+  if (filled > 0) strapi.log.info(`Plan meals: filled seq on ${filled} rows`);
 }
 
 /**
@@ -317,6 +337,7 @@ export async function ensureIndexes(strapi: Core.Strapi): Promise<void> {
     }
 
     await backfillShoppingItems(strapi, trx);
+    await backfillPlanMeals(strapi, trx);
 
     for (const check of CHECKS) {
       // PostgreSQL has no ADD CONSTRAINT IF NOT EXISTS.

@@ -46,6 +46,8 @@ export interface RecipeRow extends SyncedRow {
   ingredients?: IngredientLine[] | null;
   steps?: { text: string }[] | null;
   image?: ImageFile | null;
+  /** Canonical YouTube watch URL (TASKS O.4), or null. */
+  videoUrl?: string | null;
   owner?: { id: number; username?: string } | null;
   /** Set on copies of someone else's public recipe (./copy.ts). */
   copiedFromUid?: string | null;
@@ -137,6 +139,7 @@ export function serializeRecipe(row: RecipeRow, viewer: RecipeViewer): Recipe {
     ingredients,
     steps: (row.steps ?? []).map((step) => ({ text: step.text })),
     image: serializeImage(row.image),
+    videoUrl: typeof row.videoUrl === 'string' && row.videoUrl !== '' ? row.videoUrl : null,
     owner: { username: String(row.owner?.username ?? '') },
     isOwner,
     isSaved: viewer.isSaved,

@@ -166,6 +166,7 @@ export const RECIPE_KEYS = [
   'uid',
   'updatedAt',
   'version',
+  'videoUrl',
   'visibility',
 ];
 

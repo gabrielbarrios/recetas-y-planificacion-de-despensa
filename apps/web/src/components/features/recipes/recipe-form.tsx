@@ -7,11 +7,12 @@ import {
   RECIPE_DIFFICULTIES,
   RECIPE_IMAGE_MIME_TYPES,
   RECIPE_LIMITS,
+  YOUTUBE_URL_MAX_LENGTH,
   type RecipeCost,
   type RecipeDifficulty,
   type RecipeVisibility,
 } from '@despensa/shared';
-import { Lock } from 'lucide-react';
+import { Lock, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import {
@@ -47,6 +48,7 @@ import { canTakePhoto, prepareRecipeImage } from '@/platform';
 import { IngredientRows } from './ingredient-rows';
 import {
   FIELD_IDS,
+  checkVideoUrl,
   emptyRecipeForm,
   focusField,
   formToDraft,
@@ -116,7 +118,7 @@ export function RecipeForm({ recipe, imageSource = null }: RecipeFormProps) {
     recipe ? recipeToForm(recipe, createId) : emptyRecipeForm(createId),
   );
   const form = useForm<RecipeFormValues>({ defaultValues: defaults });
-  const { control, handleSubmit, formState, watch, getValues } = form;
+  const { control, handleSubmit, formState, watch, getValues, setValue, setFocus } = form;
 
   // A store deleted since the recipe was saved is not offered again: the line
   // simply has no store (API_SPECIFICATION §5). A renamed one shows its name.
@@ -157,6 +159,31 @@ export function RecipeForm({ recipe, imageSource = null }: RecipeFormProps) {
     [submitted, values],
   );
   const summary = useMemo(() => summarize(errors), [errors]);
+
+  // The video link is checked when the person leaves the field, not only on
+  // submit: a pasted link is easy to get wrong and the field is the last one.
+  const [videoLeft, setVideoLeft] = useState(false);
+  const videoCheck = checkVideoUrl(values.videoUrl);
+  const videoError = submitted
+    ? errors.videoUrl
+    : videoLeft && 'error' in videoCheck
+      ? videoCheck.error
+      : undefined;
+  const leaveVideoField = () => {
+    setVideoLeft(true);
+    // A recognized link is shown the way it will be saved, so the person sees it was understood.
+    const current = getValues('videoUrl');
+    const checked = checkVideoUrl(current);
+    if ('value' in checked && checked.value !== '' && checked.value !== current) {
+      setValue('videoUrl', checked.value, { shouldDirty: true });
+    }
+  };
+  const clearVideo = () => {
+    setValue('videoUrl', '', { shouldDirty: true });
+    setVideoLeft(false);
+    // The button goes away with the link: focus stays on the field.
+    setFocus('videoUrl');
+  };
 
   const hasChanges = !isSaving && (formState.isDirty || imageChange.kind !== 'keep');
   const guard = useUnsavedChangesGuard(hasChanges);
@@ -477,6 +504,56 @@ export function RecipeForm({ recipe, imageSource = null }: RecipeFormProps) {
             )}
           />
         </div>
+      </section>
+
+      <section aria-labelledby="receta-video-titulo" className={SECTION}>
+        <h2 id="receta-video-titulo" className="text-xl text-fg">
+          Video
+        </h2>
+        <Controller
+          control={control}
+          name="videoUrl"
+          render={({ field }) => (
+            <div className="flex flex-col gap-3">
+              <TextField
+                id={FIELD_IDS.videoUrl}
+                label="Enlace de YouTube"
+                isOptional
+                type="url"
+                inputMode="url"
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                maxLength={YOUTUBE_URL_MAX_LENGTH}
+                placeholder="Ej. https://youtu.be/…"
+                isDisabled={isSaving}
+                errorMessage={videoError}
+                description="Pega el enlace de un video de YouTube. Sirven los de youtube.com/watch, youtu.be y youtube.com/shorts. Se abre desde la receta."
+                name={field.name}
+                value={field.value}
+                onChange={field.onChange}
+                onBlur={() => {
+                  field.onBlur();
+                  leaveVideoField();
+                }}
+                ref={field.ref}
+              />
+              {field.value.trim() !== '' ? (
+                <div>
+                  <Button
+                    variant="secondary"
+                    icon={<X aria-hidden="true" size={20} />}
+                    isDisabled={isSaving}
+                    onPress={clearVideo}
+                  >
+                    Quitar video
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          )}
+        />
       </section>
 
       <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-start">

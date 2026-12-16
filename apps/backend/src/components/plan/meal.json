@@ -2,7 +2,7 @@
   "collectionName": "components_plan_meals",
   "info": {
     "displayName": "Plan meal",
-    "description": "One slot of a pantry plan: a day and a meal type, with or without a recipe."
+    "description": "One slot of a pantry plan: a day, a meal type and its position (seq) among that day's slots of the type, with or without a recipe."
   },
   "options": {},
   "attributes": {
@@ -15,6 +15,12 @@
       "relation": "manyToOne",
       "target": "api::meal-type.meal-type",
       "useJoinTable": false
+    },
+    "seq": {
+      "type": "integer",
+      "default": 0,
+      "min": 0,
+      "max": 4
     },
     "recipe": {
       "type": "relation",

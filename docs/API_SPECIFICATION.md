@@ -162,7 +162,7 @@ Catálogo global para uso sin conexión. Requiere sesión.
 - Query: `since` (opcional, entero ≥ 0: el `catalogVersion` que tiene el cliente). Otro valor: `422`.
 - `200 { data: { catalogVersion, mealTypes[], ingredients[], units[] } }` (`catalogSchema`).
 - `304` con cuerpo vacío si `since` es igual al `catalogVersion` actual. Con cualquier otro valor (menor, o mayor porque la base del servidor se restauró) responde `200` con el catálogo completo.
-- `mealTypes[]`: `{ key, name, sortOrder }`, ordenados por `sortOrder` (momento del día, Q-11).
+- `mealTypes[]`: `{ key, name, sortOrder }`, ordenados por `sortOrder` (momento del día, Q-11). Son 11: la semilla 2 (`CATALOG_SEED_VERSION = 2`) agregó `complemento` («Complemento», `sortOrder` 11, al final). En una base existente se inserta al arrancar el servidor con la semilla nueva, y `catalogVersion` sube, así que los dispositivos vuelven a descargar el catálogo.
 - `ingredients[]`: `{ uid, name, synonyms[] }`, ordenados por nombre sin distinguir mayúsculas ni acentos. `synonyms` son textos ya normalizados.
 - `units[]`: `{ uid, name, namePlural, abbreviation | null, dimension, baseFactor: { num, den } | null }`, en el orden del catálogo (agrupadas por dimensión; las promovidas por moderación, al final).
 - Solo trae entradas globales activas. Los `uid` globales son estables: los define la semilla de `packages/shared/src/catalog/seed.ts`.
@@ -257,6 +257,7 @@ Implementado en la Fase 2; `GET /recipes/public`, en la Fase 3. Esquemas en `pac
   ],
   "steps": [ { "text": "Licúa la mitad del caldo…" } ],
   "image": { "url": "…", "thumbnailUrl": "…", "width": 1200, "height": 1200 },   // o null
+  "videoUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",                      // o null
   "owner": { "username": "gabriel" },
   "isOwner": true,
   "isSaved": false,
@@ -274,6 +275,7 @@ Es exactamente `recipeSchema`. Reglas de la respuesta:
 - `isSaved`: si quien lee tiene una **copia viva** de la receta (una receta suya con `copiedFrom.recipeUid` igual a esta, §6), o un enlace de guardada vivo que la conversión de arranque todavía no alcanzó. El cliente lo usa para mostrar "Ver mi copia" en lugar de "Guardar". La consulta vive en un único punto (`apps/backend/src/recipes/saved.ts`). En recetas propias siempre es `false`.
 - `copiedFrom`: `null`, o el crédito de una copia: el `uid` de la receta copiada y el `username` de su autor, **copiados al guardar** (no es una relación viva: no cambia si el autor edita o elimina la suya). Lo pone solo el servidor; `PUT /recipes/:uid` lo conserva e ignora lo que mande el cliente. Si la copia se hace pública, quien la lea ve el crédito.
 - `mealTypes` se devuelve en el orden del catálogo, no en el que se envió.
+- `videoUrl` (TASKS O.4): video de YouTube de la receta, siempre en la forma canónica `https://www.youtube.com/watch?v=<id>`, o `null`. Es parte pública de la receta: lo ve cualquiera que pueda leerla (también quien no es el dueño) y las copias lo conservan (§6). El resumen de `GET /recipes/public` no lo trae.
 - `image.url` y `image.thumbnailUrl` son URL absolutas (ver "Imagen").
 
 ### Endpoints
@@ -305,6 +307,7 @@ Las recetas propias no tienen endpoint de listado: llegan por el feed de cambios
 | `ingredients` | De 1 a 100. Cada uno: `ingredientUid` y `unitUid` (UUID), `quantity`, `storeUid` (UUID, `null` o ausente) |
 | `ingredients[].quantity` | `{ num, den, text }`: `num` y `den` enteros positivos; `text` debe leerse como esa misma fracción según `parseQuantity` de `packages/shared` (`1`, `1/2`, `1.5`, `1,5`, `1 1/4`). Se guarda reducida |
 | `steps` | De 1 a 100. Cada uno `{ text }`, 1 a 2000 caracteres de texto plano; se conservan los saltos de línea |
+| `videoUrl` | Opcional. Ausente, `null`, vacío o solo espacios: `null` (`PUT` reemplaza la receta completa, así que omitirlo lo quita). Un enlace de video de YouTube en cualquier forma común (`youtube.com/watch?v=`, `m.`/`music.youtube.com`, `youtu.be/`, `/shorts/`, `/embed/`, `/live/`, con o sin `https://`, máx. 300 caracteres) se guarda como `https://www.youtube.com/watch?v=<id>`. Cualquier otra cosa: `422` en `path` `videoUrl` con "Pega un enlace de un video de YouTube (youtube.com o youtu.be)." |
 
 **Referencias.** Superada la validación anterior, y dentro de la misma transacción de la escritura, se comprueba cada referencia:
 
@@ -415,7 +418,7 @@ Desde el 14 dic 2026, **guardar la receta pública de otra persona crea una copi
 
 Qué se copia:
 
-- Todo (nombre, raciones, tipos de comida, duración, dificultad, costo, ingredientes con sus cantidades tal como se escribieron, pasos) **excepto "Dónde comprar"**: `storeUid` queda en `null` en todos los ingredientes (las tiendas son privadas del autor).
+- Todo (nombre, raciones, tipos de comida, duración, dificultad, costo, ingredientes con sus cantidades tal como se escribieron, pasos) **excepto "Dónde comprar"**: `storeUid` queda en `null` en todos los ingredientes (las tiendas son privadas del autor). El video (`videoUrl`) se conserva.
 - `visibility` siempre `private`.
 - **La imagen se duplica** como archivo propio (con su miniatura y su copia reducida): si el autor la cambia, la quita o la purga se lleva, la copia conserva la suya. Si el archivo original no se puede leer del almacenamiento, la copia se hace sin imagen (queda un aviso en el log).
 - **Ingredientes y unidades**: los del catálogo global se referencian igual. Un personalizado del autor no se puede referenciar (es privado); para cada uno la copia usa, en este orden: el global en que la moderación lo fusionó, el global con ese nombre, un personalizado vivo de quien guarda con el mismo nombre normalizado (la regla de duplicados de §3) o, si no hay, **uno nuevo de quien guarda** con ese nombre (versión 1, su número de secuencia y su entrada en el feed, antes que la receta).
@@ -522,13 +525,16 @@ Estado: **implementado en la Fase 4** (`apps/backend/src/sync/entities/pantry-pl
   "mealTypes": ["almuerzo", "comida", "cena"],
   "filters": { "durationMin": 30, "durationMax": 120, "difficulties": ["easy"], "costs": ["low", "medium"] },
   "meals": [
-    { "date": "2026-12-07", "mealType": "comida", "recipeUid": "…", "recipeName": "Pollo con arroz" }
+    { "date": "2026-12-07", "mealType": "comida", "seq": 0, "recipeUid": "…", "recipeName": "Pollo con arroz" },
+    { "date": "2026-12-07", "mealType": "complemento", "seq": 0, "recipeUid": "…", "recipeName": "Arroz rojo" },
+    { "date": "2026-12-07", "mealType": "complemento", "seq": 1, "recipeUid": null, "recipeName": null }
   ]
 }
 ```
 
 - `mealTypes` sale en el orden del catálogo, sin repetidos, sea cual sea el orden enviado.
-- `meals` sale ordenado por `date` y, dentro del día, por el orden de catálogo del tipo de comida. El orden enviado no se conserva.
+- `meals` sale ordenado por `date`, dentro del día por el orden de catálogo del tipo de comida y, dentro del tipo, por `seq`. El orden enviado no se conserva.
+- **Espacio** = `(date, mealType, seq)`. `seq` es la posición del espacio entre los de ese día y tipo: siempre `0` para los tipos que van una vez al día; los tipos repetibles (`REPEATABLE_MEAL_TYPES`, hoy solo `complemento`) admiten de `0` a `PLAN_LIMITS.maxRepeatsPerDay - 1` (`4`), es decir, hasta cinco complementos por día. Un espacio guardado antes de que existiera `seq` sale con `0`.
 - `filters` siempre trae sus cuatro campos; sin filtros es `{ durationMin: null, durationMax: null, difficulties: [], costs: [] }`.
 - `recipeUid` y `recipeName` son `null` en un espacio vacío. `meals` puede ser una lista vacía.
 
@@ -539,7 +545,7 @@ Estado: **implementado en la Fase 4** (`apps/backend/src/sync/entities/pantry-pl
 
 No hay `GET` ni listado: los planes llegan al dispositivo por `GET /sync/changes` (entidad `pantry-plan`, con el plan completo como `record`). Ambas rutas cuentan en el límite de escrituras sincronizables (§10). El plan de otro usuario responde `404` en cualquier escritura.
 
-`data` lleva `name`, `planType`, `startDate`, `endDate`, `mealTypes`, `filters` (opcional) y `meals: [{ date, mealType, recipeUid }]`. **`recipeName` no se envía**: lo pone siempre el servidor, y uno enviado por el cliente se ignora.
+`data` lleva `name`, `planType`, `startDate`, `endDate`, `mealTypes`, `filters` (opcional) y `meals: [{ date, mealType, seq, recipeUid }]` (`seq` opcional: si falta o es `null` vale `0`, así los clientes anteriores siguen funcionando). **`recipeName` no se envía**: lo pone siempre el servidor, y uno enviado por el cliente se ignora.
 
 **Validación de estructura** (`422 VALIDATION_ERROR`, rutas relativas a `data`):
 
@@ -552,7 +558,9 @@ No hay `GET` ni listado: los planes llegan al dispositivo por `GET /sync/changes
 | `mealTypes`: al menos una clave del catálogo | `mealTypes`, `mealTypes.N` |
 | Cada comida dentro de las fechas del plan | `meals.N.date` |
 | Cada comida con un `mealType` de los del plan | `meals.N.mealType` |
-| `(date, mealType)` sin repetir | `meals.N` (la segunda) |
+| `seq` entero entre 0 y 4 | `meals.N.seq` |
+| `seq` mayor que 0 solo en un tipo repetible (`complemento`); en otro: «Ese tipo de comida solo puede ir una vez por día.» | `meals.N.seq` |
+| `(date, mealType, seq)` sin repetir | `meals.N` (la segunda) |
 | `recipeUid` es un UUID o `null` | `meals.N.recipeUid` |
 | `filters`: duraciones enteras entre 1 y 1440 con mínima ≤ máxima; dificultades y costos del catálogo | `filters.durationMin`, `filters.durationMax`, `filters.difficulties.N`, `filters.costs.N` |
 
@@ -563,7 +571,7 @@ No hay `GET` ni listado: los planes llegan al dispositivo por `GET /sync/changes
 
 Cualquier otra (privada ajena, pública sin guardar, guardada y luego quitada, guardada pero ya privada, eliminada propia o ajena, `uid` inexistente) se rechaza con la misma respuesta, sin nada que las distinga ni el nombre de la receta: `details: [{ path: "meals.N.recipeUid", message }]`, un elemento por cada comida que falla. No se escribe nada ni se consume número de secuencia.
 
-**Excepción del espacio sin cambios**, para que un plan viejo siga siendo editable: una comida cuyo `(date, mealType, recipeUid)` es idéntico al de la versión guardada **de ese mismo plan** se acepta aunque la receta ya no sea accesible, y conserva el `recipeName` que tenía. No aplica a otro plan ni a otro espacio: mover esa receta a otro día o tipo de comida, o quitarla y volver a ponerla, es una asignación nueva y pasa por la regla normal.
+**Excepción del espacio sin cambios**, para que un plan viejo siga siendo editable: una comida cuyo `(date, mealType, seq, recipeUid)` es idéntico al de la versión guardada **de ese mismo plan** se acepta aunque la receta ya no sea accesible, y conserva el `recipeName` que tenía. No aplica a otro plan ni a otro espacio: mover esa receta a otro día, tipo de comida o `seq` (por ejemplo, de un complemento a otro del mismo día), o quitarla y volver a ponerla, es una asignación nueva y pasa por la regla normal.
 
 **`recipeName`** es la copia del nombre en el momento de asignar: al asignar o reasignar una receta a un espacio se guarda su nombre actual; un espacio sin cambios conserva el que tenía, aunque la receta se haya renombrado después (el cliente muestra el nombre vigente desde su copia local de la receta cuando la tiene).
 
@@ -631,6 +639,7 @@ Reglas que necesitan la base, dentro de la transacción y en este orden. Ninguna
 | Cada `sources[].recipeUid` de un producto `recipes` es una receta asignada a alguna comida del plan (un producto `manual` no tiene orígenes que comprobar) | `422 REFERENCE_NOT_FOUND`, un elemento por origen que falla (`items.N.sources.M.recipeUid`), máximo 50 elementos, todos con el mismo mensaje |
 | Un `uid` de producto que ya existe pertenece a esta misma lista | `422 VALIDATION_ERROR` en `items.N.uid`. La respuesta es idéntica si el producto es de otro usuario o de otra lista del mismo usuario |
 
+- Un origen lleva `date` y `mealType`, no `seq`: dos complementos del mismo día con la misma receta dan dos orígenes iguales, y el servidor los guarda tal cual, sin unirlos ni rechazarlos.
 - La receta de un origen **no se carga**: se compara contra los `recipeUid` que el plan guarda en sus comidas. Una receta que su dueño ocultó o eliminó después de planearla sigue siendo un origen válido, porque el plan conserva su identificador y su nombre. `recipeName`, `ingredientName`, `unitName` y `storeName` son copias que envía el cliente; `ingredientUid`, `unitUid` y `storeUid` no se comprueban contra el catálogo (la lista debe poder regenerarse aunque esas entradas ya no existan).
 - **El servidor no recalcula las sumas** (decisión D-06: la lógica es compartida y está probada en `packages/shared`). La cantidad se guarda como fracción reducida.
 

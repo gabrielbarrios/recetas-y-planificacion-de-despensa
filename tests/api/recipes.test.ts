@@ -111,6 +111,7 @@ describe('PUT /recipes/:uid — create (API_SPECIFICATION §5)', () => {
       ],
       steps: [{ text: 'Licúa la mitad del caldo.' }, { text: 'Sirve.' }],
       image: null,
+      videoUrl: null,
       owner: { username: user.username },
       isOwner: true,
       isSaved: false,
@@ -214,6 +215,13 @@ describe('PUT /recipes/:uid — create (API_SPECIFICATION §5)', () => {
       mealTypes: ['botana', 'cena', 'desayuno', 'cena', 'comida', 'botana'],
     });
     expect(recipe.mealTypes).toEqual(['desayuno', 'comida', 'cena', 'botana']);
+  });
+
+  it('accepts complemento as a meal type, alone or last in catalog order', async () => {
+    const alone = await createRecipe(user.jwt, { mealTypes: ['complemento'] });
+    expect(alone.mealTypes).toEqual(['complemento']);
+    const mixed = await createRecipe(user.jwt, { mealTypes: ['complemento', 'comida'] });
+    expect(mixed.mealTypes).toEqual(['comida', 'complemento']);
   });
 
   it('trims the name, keeps line breaks in steps', async () => {

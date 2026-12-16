@@ -6,6 +6,8 @@ import {
   EMPTY_RECIPE_FILTERS,
   createRecipeMatcher,
   normalizeName,
+  youtubeVideoId,
+  youtubeWatchUrl,
   type RecipeCost,
   type RecipeDifficulty,
   type SyncChange,
@@ -219,6 +221,7 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
       isOwner: true,
       isSaved: false,
       copiedFrom: record.data.copiedFrom ?? null,
+      videoUrl: record.data.videoUrl ?? null,
     };
   };
 
@@ -247,7 +250,8 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
           ),
         };
       }
-      const slot = (meal: { date: string; mealType: string }) => `${meal.date}|${meal.mealType}`;
+      const slot = (meal: { date: string; mealType: string; seq?: number }) =>
+        `${meal.date}|${meal.mealType}|${meal.seq ?? 0}`;
       const stored = new Map(
         ((live(uid, 'pantry-plan')?.data.meals ?? []) as PlanMeal[]).map((meal) => [
           slot(meal),
@@ -356,7 +360,16 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
         ),
       };
     }
-    return { data };
+    // Like the server: any YouTube link form is stored as the canonical watch URL.
+    const videoText = typeof data.videoUrl === 'string' ? data.videoUrl.trim() : '';
+    const videoId = videoText ? youtubeVideoId(videoText) : null;
+    if (videoText && !videoId) {
+      const message = 'Pega un enlace de un video de YouTube (youtube.com o youtu.be).';
+      return {
+        error: errorResponse(422, 'VALIDATION_ERROR', message, [{ path: 'videoUrl', message }]),
+      };
+    }
+    return { data: { ...data, videoUrl: videoId ? youtubeWatchUrl(videoId) : null } };
   };
 
   const inUse = (entity: FakeEntity, uid: string): boolean => {
@@ -563,6 +576,8 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
         })),
         steps: recipe.steps.map((step) => ({ text: step.text })),
         copiedFrom: { recipeUid: recipe.uid, authorName: recipe.owner.username },
+        // Copies keep the video (TASKS O.4).
+        videoUrl: recipe.videoUrl ?? null,
       },
       image: recipe.image
         ? {
@@ -1160,6 +1175,7 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
         isOwner: false,
         isSaved: false,
         copiedFrom: null,
+        videoUrl: null,
         ...overrides,
       };
       foreign.set(recipe.uid, { recipe, visible: true });

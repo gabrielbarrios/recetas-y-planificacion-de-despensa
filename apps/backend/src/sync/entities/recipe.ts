@@ -32,6 +32,7 @@ export const recipeEntity: SyncedEntity<typeof recipeDataSchema, Recipe, RecipeR
       durationMinutes: data.durationMinutes,
       difficulty: data.difficulty,
       cost: data.cost,
+      videoUrl: data.videoUrl,
       mealTypes: { set: references.mealTypeIds },
     };
   },

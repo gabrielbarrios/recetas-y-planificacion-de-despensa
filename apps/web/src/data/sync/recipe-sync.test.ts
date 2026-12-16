@@ -336,4 +336,54 @@ describe('recipes against the fake server', () => {
       ingredients: [{ ingredientName: 'Aguacate', unitName: 'Pieza' }],
     });
   });
+
+  describe('video (TASKS O.4)', () => {
+    const WATCH = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+
+    it('stores the canonical link and sends it in the PUT', async () => {
+      const saved = await ws.recipes.save(draft({ videoUrl: 'https://youtu.be/dQw4w9WgXcQ' }));
+      expect(saved.videoUrl).toBe(WATCH);
+
+      await ws.engine.runCycle();
+
+      const [put] = ws.server.callsTo('PUT', `/recipes/${saved.uid}`);
+      expect((put?.body as { data: { videoUrl: unknown } }).data.videoUrl).toBe(WATCH);
+      expect(ws.server.records.get(saved.uid)?.data.videoUrl).toBe(WATCH);
+      expect(await stored(saved.uid)).toMatchObject({ videoUrl: WATCH, syncState: 'synced' });
+    });
+
+    it('removing the video sends null', async () => {
+      const saved = await ws.recipes.save(draft({ videoUrl: WATCH }));
+      await ws.engine.runCycle();
+
+      await ws.recipes.save(draft({ videoUrl: '' }), { uid: saved.uid });
+      await ws.engine.runCycle();
+
+      const puts = ws.server.callsTo('PUT', `/recipes/${saved.uid}`);
+      expect((puts.at(-1)?.body as { data: { videoUrl: unknown } }).data.videoUrl).toBeNull();
+      expect(await stored(saved.uid)).toMatchObject({ videoUrl: null, syncState: 'synced' });
+    });
+
+    it('a recipe stored before videos existed saves unchanged without queuing anything', async () => {
+      const saved = await ws.recipes.save(draft());
+      await ws.engine.runCycle();
+      const { videoUrl: _dropped, ...old } = (await stored(saved.uid)) as LocalRecipe;
+      await ws.store.put('recipes', old);
+
+      await ws.recipes.save(draft(), { uid: saved.uid });
+
+      expect(await ws.outbox()).toEqual([]);
+    });
+
+    it('downloads the video of a recipe changed on another device', async () => {
+      const saved = await ws.recipes.save(draft());
+      await ws.engine.runCycle();
+      const record = ws.server.records.get(saved.uid);
+      ws.server.remoteUpsert(saved.uid, { ...record?.data, videoUrl: WATCH }, 'recipe');
+
+      await ws.engine.runCycle();
+
+      expect(await stored(saved.uid)).toMatchObject({ videoUrl: WATCH });
+    });
+  });
 });

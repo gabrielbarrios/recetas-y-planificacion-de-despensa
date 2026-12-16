@@ -41,8 +41,10 @@ export interface RecipeDraftIngredient {
 }
 
 /** A recipe as the form hands it over: references may be names of things to create. */
-export interface RecipeDraft extends Omit<RecipeData, 'ingredients'> {
+export interface RecipeDraft extends Omit<RecipeData, 'ingredients' | 'videoUrl'> {
   ingredients: RecipeDraftIngredient[];
+  /** YouTube link in any accepted form (saved as the canonical one); missing or '' = none. */
+  videoUrl?: string | null;
 }
 
 export interface SaveRecipeOptions {
@@ -86,6 +88,7 @@ function contentOf(recipe: Pick<LocalRecipe, keyof RecipeData> | RecipeData): Re
       storeUid: item.storeUid ?? null,
     })),
     steps: recipe.steps.map((step) => ({ text: step.text })),
+    videoUrl: recipe.videoUrl ?? null,
   };
 }
 

@@ -15,7 +15,7 @@
  *   or sends the user back to the filters.
  * - A meal type without any recipe leaves its slots empty and is reported.
  */
-import { addDays, type PlanDate } from './plan';
+import { PLAN_LIMITS, addDays, isRepeatableMealType, type PlanDate } from './plan';
 import type { RecipeCost, RecipeDifficulty } from './recipe';
 import { EMPTY_RECIPE_FILTERS, createRecipeMatcher, type FilterableRecipe } from './recipe-filters';
 
@@ -43,7 +43,24 @@ export const EMPTY_PLAN_FILTERS: PlanGeneratorFilters = {
 export interface PlanSlot {
   date: PlanDate;
   mealType: string;
+  /**
+   * Which slot of that day and meal type. Only repeatable meal types
+   * (`REPEATABLE_MEAL_TYPES`, "Complemento") use more than 0; missing means 0.
+   * A slot is identified by date + meal type + seq (see `planSlotKey`).
+   */
+  seq?: number;
 }
+
+/** The seq of a slot: missing reads as 0 (plans and drafts from before it existed). */
+export const planSlotSeq = (slot: PlanSlot): number => slot.seq ?? 0;
+
+/** Identity of a slot: `date|mealType|seq`. */
+export const planSlotKey = (slot: PlanSlot): string =>
+  `${slot.date}|${slot.mealType}|${planSlotSeq(slot)}`;
+
+/** Whether two slots are the same one (seq included). */
+export const isSamePlanSlot = (a: PlanSlot, b: PlanSlot): boolean =>
+  a.date === b.date && a.mealType === b.mealType && planSlotSeq(a) === planSlotSeq(b);
 
 /** A slot with what was chosen for it; null when it is empty. */
 export interface GeneratedMeal extends PlanSlot {
@@ -371,14 +388,20 @@ function slotAlternatives(input: Omit<ReplaceSlotInput, 'random'>): {
   index: number;
   unused: string[];
   used: string[];
+  /** Part of `used`: recipes another slot of the same day and meal type has (a repeated "Complemento"). */
+  sameDay: Set<string>;
 } {
-  const index = input.meals.findIndex(
-    (meal) => meal.date === input.slot.date && meal.mealType === input.slot.mealType,
-  );
-  if (index < 0) return { index, unused: [], used: [] };
+  const index = input.meals.findIndex((meal) => isSamePlanSlot(meal, input.slot));
+  if (index < 0) return { index, unused: [], used: [], sameDay: new Set() };
   const current = (input.meals[index] as GeneratedMeal).recipeUid;
-  const elsewhere = new Set(
-    input.meals.filter((_, position) => position !== index).map((meal) => meal.recipeUid),
+  const others = input.meals.filter((_, position) => position !== index);
+  const elsewhere = new Set(others.map((meal) => meal.recipeUid));
+  const sameDay = new Set(
+    others.flatMap((meal) =>
+      meal.date === input.slot.date && meal.mealType === input.slot.mealType && meal.recipeUid
+        ? meal.recipeUid
+        : [],
+    ),
   );
   const options = eligibleCandidates(input.candidates, input.filters)
     .filter((recipe) => recipe.mealTypes.includes(input.slot.mealType) && recipe.uid !== current)
@@ -387,6 +410,7 @@ function slotAlternatives(input: Omit<ReplaceSlotInput, 'random'>): {
     index,
     unused: options.filter((uid) => !elsewhere.has(uid)),
     used: options.filter((uid) => elsewhere.has(uid)),
+    sameDay,
   };
 }
 
@@ -399,11 +423,13 @@ export function hasSlotAlternative(input: Omit<ReplaceSlotInput, 'random'>): boo
 /**
  * Picks another recipe for ONE slot: of its meal type, passing the filters,
  * different from the one it has and, while there is one, not used anywhere
- * else in the plan. The rest of the plan is not touched.
+ * else in the plan. When it has to repeat, it prefers a recipe that is not
+ * already in another slot of the same day and meal type (two "Complemento"
+ * of a day with the same recipe). The rest of the plan is not touched.
  */
 export function replacePlanSlot(input: ReplaceSlotInput): ReplaceSlotResult {
   const random = input.random ?? Math.random;
-  const { index, unused, used } = slotAlternatives(input);
+  const { index, unused, used, sameDay } = slotAlternatives(input);
   const meals = input.meals.slice();
   const current = index < 0 ? null : (meals[index] as GeneratedMeal).recipeUid;
   if (index < 0 || unused.length + used.length === 0) {
@@ -419,8 +445,9 @@ export function replacePlanSlot(input: ReplaceSlotInput): ReplaceSlotResult {
         usage.set(meal.recipeUid, (usage.get(meal.recipeUid) ?? 0) + 1);
       }
     });
+    const notSameDay = used.filter((uid) => !sameDay.has(uid));
     recipeUid = pickRepeat(
-      used,
+      notSameDay.length > 0 ? notSameDay : used,
       meals.map((meal) => meal.recipeUid),
       mealNeighbours(meals, index),
       usage,
@@ -464,11 +491,12 @@ function mealNeighbours(meals: readonly PlanSlot[], index: number): number[] {
   return result;
 }
 
-const slotId = (slot: PlanSlot): string => `${slot.date}|${slot.mealType}`;
+const slotId = planSlotKey;
 
 /**
  * Meals day by day and, inside a day, in the order of `mealTypeOrder` (the
- * catalog's). Meal types the order does not know go last, by key.
+ * catalog's). Meal types the order does not know go last, by key. Slots of
+ * the same day and meal type (repeated "Complemento") go by seq.
  */
 export function sortPlanMeals<T extends PlanSlot>(
   meals: readonly T[],
@@ -482,7 +510,8 @@ export function sortPlanMeals<T extends PlanSlot>(
       (a, b) =>
         (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) ||
         rank(a.mealType) - rank(b.mealType) ||
-        (a.mealType < b.mealType ? -1 : a.mealType > b.mealType ? 1 : 0),
+        (a.mealType < b.mealType ? -1 : a.mealType > b.mealType ? 1 : 0) ||
+        planSlotSeq(a) - planSlotSeq(b),
     );
 }
 
@@ -501,14 +530,62 @@ export function planMealTypesOf(
   return [...known, ...unknown];
 }
 
-/** Meal types of `mealTypeOrder` that `date` does not have yet: what "Agregar comida" offers. */
+/**
+ * Meal types of `mealTypeOrder` that `date` can still take: what "Agregar
+ * comida" offers. The ones it does not have yet and, for a repeatable type
+ * ("Complemento"), also while the day has fewer than `maxRepeatsPerDay`.
+ */
 export function missingMealTypes(
   meals: readonly PlanSlot[],
   date: PlanDate,
   mealTypeOrder: readonly string[],
 ): string[] {
-  const taken = new Set(meals.filter((meal) => meal.date === date).map((meal) => meal.mealType));
-  return mealTypeOrder.filter((mealType) => !taken.has(mealType));
+  return mealTypeOrder.filter((mealType) => nextPlanSlotSeq(meals, date, mealType) !== null);
+}
+
+/**
+ * The seq a new slot of that day and meal type would get, or null when the
+ * day cannot take another one. A non-repeatable type: 0 while the day does
+ * not have it. A repeatable type: one after the highest the day has (so a new
+ * "Complemento" goes last), or the lowest free one when that would pass the
+ * limit; null with `maxRepeatsPerDay` of them.
+ *
+ * Seqs are never renumbered: removing "Complemento 1" leaves a gap that the
+ * others keep. That way a slot keeps its identity while it exists, and
+ * "Deshacer" can put a removed slot back where it was (see `restorablePlanSlot`).
+ */
+export function nextPlanSlotSeq(
+  meals: readonly PlanSlot[],
+  date: PlanDate,
+  mealType: string,
+): number | null {
+  const taken = new Set(
+    meals.flatMap((meal) =>
+      meal.date === date && meal.mealType === mealType ? planSlotSeq(meal) : [],
+    ),
+  );
+  if (!isRepeatableMealType(mealType)) return taken.size === 0 ? 0 : null;
+  const max = PLAN_LIMITS.maxRepeatsPerDay;
+  if (taken.size >= max) return null;
+  const next = taken.size === 0 ? 0 : Math.max(...taken) + 1;
+  if (next < max) return next;
+  for (let seq = 0; seq < max; seq += 1) if (!taken.has(seq)) return seq;
+  return null;
+}
+
+/**
+ * Where "Deshacer" puts a removed slot back: the same slot when it is free.
+ * When a repeatable slot's seq was taken meanwhile (another "Complemento"
+ * was added), the next free one of that day; null when the day is full. A
+ * non-repeatable slot always comes back as itself, replacing whatever the day
+ * got meanwhile (as before seq existed).
+ */
+export function restorablePlanSlot(meals: readonly PlanSlot[], slot: PlanSlot): PlanSlot | null {
+  const base = { date: slot.date, mealType: slot.mealType };
+  if (!isRepeatableMealType(slot.mealType)) return base;
+  if (!meals.some((meal) => isSamePlanSlot(meal, slot))) return { ...base, seq: planSlotSeq(slot) };
+  const seq = nextPlanSlotSeq(meals, slot.date, slot.mealType);
+  return seq === null ? null : { ...base, seq };
 }
 
 /** Meal types for which no candidate passes the filters: their slots can only stay empty. */
@@ -525,7 +602,11 @@ export function mealTypesWithoutCandidates(
 
 export interface AddSlotInput {
   meals: readonly GeneratedMeal[];
-  /** The day and meal type to add; nothing changes if the plan already has it. */
+  /**
+   * The day and meal type to add; nothing changes if the plan already has
+   * it. For a repeatable type without `seq`, a new slot after the ones the
+   * day has (see `nextPlanSlotSeq`); with `seq`, exactly that one.
+   */
   slot: PlanSlot;
   /** Catalog order of meal types, to place the new meal inside its day. */
   mealTypeOrder: readonly string[];
@@ -537,8 +618,10 @@ export interface AddSlotInput {
 export interface AddSlotResult {
   /** A new list in plan order; the other meals are the same objects as before. */
   meals: GeneratedMeal[];
-  /** False when the plan already had that slot. */
+  /** False when the plan already had that slot (or the day has every repeat it can). */
   added: boolean;
+  /** The slot added, seq included; null when nothing was added. */
+  slot: PlanSlot | null;
   /** Recipe chosen for the new slot; null when no recipe of that meal type passes the filters. */
   recipeUid: string | null;
   /** The recipe is also somewhere else in the plan (there was no unused one). */
@@ -552,17 +635,29 @@ export interface AddSlotResult {
  * Without any, the slot is added empty. The rest of the plan is not touched.
  */
 export function addPlanSlot(input: AddSlotInput): AddSlotResult {
-  const key = slotId(input.slot);
-  if (input.meals.some((meal) => slotId(meal) === key)) {
-    return { meals: input.meals.slice(), added: false, recipeUid: null, repeated: false };
+  const { date, mealType } = input.slot;
+  const repeatable = isRepeatableMealType(mealType);
+  const seq =
+    repeatable && input.slot.seq === undefined
+      ? nextPlanSlotSeq(input.meals, date, mealType)
+      : planSlotSeq(input.slot);
+  const invalid =
+    seq === null || (!repeatable && seq !== 0) || seq < 0 || seq >= PLAN_LIMITS.maxRepeatsPerDay;
+  if (invalid || input.meals.some((meal) => isSamePlanSlot(meal, { date, mealType, seq }))) {
+    return {
+      meals: input.meals.slice(),
+      added: false,
+      slot: null,
+      recipeUid: null,
+      repeated: false,
+    };
   }
-  const meals = sortPlanMeals(
-    [...input.meals, { date: input.slot.date, mealType: input.slot.mealType, recipeUid: null }],
-    input.mealTypeOrder,
-  );
+  // Only repeatable slots carry their seq; any other is 0 and keeps its old shape.
+  const slot: PlanSlot = repeatable ? { date, mealType, seq } : { date, mealType };
+  const meals = sortPlanMeals([...input.meals, { ...slot, recipeUid: null }], input.mealTypeOrder);
   const filled = replacePlanSlot({
     meals,
-    slot: input.slot,
+    slot,
     candidates: input.candidates,
     filters: input.filters,
     random: input.random,
@@ -570,6 +665,7 @@ export function addPlanSlot(input: AddSlotInput): AddSlotResult {
   return {
     meals: filled.meals,
     added: true,
+    slot,
     recipeUid: filled.recipeUid,
     repeated: filled.repeated,
   };

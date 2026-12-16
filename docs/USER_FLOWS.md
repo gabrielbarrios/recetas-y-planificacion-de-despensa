@@ -81,6 +81,8 @@ Los campos de contraseña permiten pegar y gestores de contraseñas, y tienen bo
 
 Muestra información general, ingredientes (cantidad, unidad, nombre y tienda si tiene), preparación numerada e imagen.
 
+Si la receta tiene video, después de la preparación aparece **Ver video**: abre un diálogo con el reproductor de YouTube (`youtube-nocookie.com`, con su botón de pantalla completa) y el enlace "Abrir en YouTube". Cerrar (botón, Esc o fuera del diálogo) detiene el video y regresa a la receta en el mismo lugar, con el foco en "Ver video". Sin conexión, el diálogo explica que el video necesita internet. Se ve también en recetas públicas de otras personas y las copias conservan el video.
+
 | Tipo de receta | Acciones |
 |---|---|
 | Propia | Editar, Eliminar (con confirmación) |
@@ -94,6 +96,7 @@ Un solo formulario para ambos casos.
 2. **Imagen:** arrastrar y soltar, elegir archivo o tomar foto; reemplazar y eliminar. Se redimensiona en el dispositivo antes de subir.
 3. **Ingredientes** (mínimo uno). Cada fila: nombre (autocompletado del catálogo; acepta un nombre nuevo), cantidad, unidad (autocompletado; acepta una nueva) y dónde comprar (autocompletado de las tiendas del usuario; opcional; permite crear una tienda nueva ahí mismo).
 4. **Preparación** (mínimo un paso). Agregar, editar, eliminar y reordenar pasos con botones subir y bajar; arrastrar es un extra.
+5. **Video** (opcional, 15 dic 2026). "Enlace de YouTube": acepta youtube.com/watch, youtu.be, shorts, embed y live; al salir del campo se muestra en su forma completa (`https://www.youtube.com/watch?v=…`). Un enlace que no es de YouTube se marca en el campo. "Quitar video" lo vacía.
 
 Reglas:
 - La cantidad acepta `1`, `1/2`, `1.5`, `3`, `5 2/3`, `1 1/4`. Una cantidad inválida, cero o negativa muestra el error en el campo.
@@ -150,6 +153,7 @@ Guarda el plan, las recetas, fechas y comidas asignadas, genera la lista de comp
 ### Comidas por día y validación de despensa (13 dic 2026)
 
 - **Comidas por día.** En la revisión del plan nuevo y en la pestaña Plan del detalle, cada día tiene "Agregar comida" para sumar un tipo de comida que ese día no tenga (el espacio nuevo recibe una receta generada como los demás). Cada espacio tiene "Quitar", con deshacer en un aviso. Un tipo agregado pasa a los tipos del plan; uno que ya no está en ningún día sale. El último espacio del plan no se puede quitar. En un plan aceptado, agregar o quitar regenera la lista de compras.
+- **Complemento (15 dic 2026).** Es el único tipo de comida que puede repetirse en un día, hasta 5. El generador pone uno por día si se elige en la configuración; "Agregar comida" sigue ofreciéndolo mientras el día tenga menos de 5. Con dos o más se numeran por orden ("Complemento 1", "Complemento 2"); quitar uno no renumera internamente (`seq`) y "Deshacer" lo regresa a su lugar.
 - **Revisa tu despensa** (`/despensa/revisar/?id=`). Se abre al aceptar un plan y desde "Revisar despensa" en Compras. Muestra la lista por tienda: "No lo necesito" pasa un producto a "Ya lo tengo" (no se compra, no cuenta en el progreso ni sale en PDF o impresión) y "Volver a agregar" lo regresa. "Agregar a la lista" suma un producto que ninguna receta pide (ingrediente del catálogo o nuevo, cantidad, unidad y tienda opcional); aparece como "Agregado por ti" y se puede editar o eliminar. "Continuar a la lista de compras" lleva a la pestaña Compras.
 - **Al regenerar la lista**, los productos agregados a mano se conservan intactos y "Ya lo tengo" se conserva por producto aunque cambie la cantidad.
 

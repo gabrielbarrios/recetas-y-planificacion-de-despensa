@@ -15,7 +15,7 @@ import { serializeOwnRecipe, type ImageFile, type RecipeRow } from './serialize'
 /**
  * Copies of public recipes (docs/API_SPECIFICATION.md §6). "Saving" someone
  * else's public recipe makes a recipe of one's own: private, editable,
- * without the places to buy, with its own image file and with a credit
+ * without the places to buy, with the same video link, with its own image file and with a credit
  * (`copiedFrom`) copied at that moment. Nothing ties it to the original
  * afterwards: the author may edit, hide or delete theirs and the copy stays.
  */
@@ -242,6 +242,8 @@ export async function writeCopy(input: WriteCopyInput): Promise<RecipeRow> {
     cost: source.cost ?? null,
     ingredients,
     steps: (source.steps ?? []).map((step) => ({ text: step.text })),
+    // The video is public like the rest of the recipe: the copy keeps it.
+    videoUrl: source.videoUrl || null,
   };
 
   if (source.image) files.uploaded = await duplicateImage(source.image);
