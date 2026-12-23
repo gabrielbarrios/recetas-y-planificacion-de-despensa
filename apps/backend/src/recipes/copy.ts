@@ -13,8 +13,9 @@ import type { RecipeReferences } from './references';
 import { serializeOwnRecipe, type ImageFile, type RecipeRow } from './serialize';
 
 /**
- * Copies of public recipes (docs/API_SPECIFICATION.md §6). "Saving" someone
- * else's public recipe makes a recipe of one's own: private, editable,
+ * Copies of public recipes (docs/API_SPECIFICATION.md §6), and of any recipe
+ * opened through its share link (./share.ts). "Saving" someone else's recipe
+ * makes a recipe of one's own: private, editable,
  * without the places to buy, with the same video link, with its own image file and with a credit
  * (`copiedFrom`) copied at that moment. Nothing ties it to the original
  * afterwards: the author may edit, hide or delete theirs and the copy stays.
@@ -75,10 +76,13 @@ export async function loadSourceRecipe(uid: string): Promise<SourceRecipe | null
   return row;
 }
 
-/** True for a recipe `ownerId` may copy right now: public, alive and of a user who still exists. */
-export function isCopyableBy(source: SourceRecipe, ownerId: number): boolean {
+/**
+ * True for a recipe `ownerId` may copy right now: public (or reached through
+ * its share link, `viaLink`), alive and of a user who still exists.
+ */
+export function isCopyableBy(source: SourceRecipe, ownerId: number, viaLink = false): boolean {
   return (
-    source.visibility === 'public' &&
+    (viaLink || source.visibility === 'public') &&
     !source.deletedAt &&
     typeof source.owner?.id === 'number' &&
     source.owner.id !== ownerId
@@ -280,6 +284,12 @@ export interface CopyInput {
   sourceUid: string;
   uid: string;
   opId: string;
+  /**
+   * Set only by POST /shared-recipes/:token/copies: loads the recipe behind
+   * the link again (null once revoked or deleted). A recipe reached this way
+   * may be copied even if it is private; every other rule still applies.
+   */
+  viaLink?: { loadSource: () => Promise<SourceRecipe | null> };
 }
 
 export interface CopyResult {
@@ -317,13 +327,15 @@ async function runCopy(input: CopyInput): Promise<CopyResult> {
       const existing = await findByUid(recipeEntity, uid);
       if (existing) return answerExisting(existing, input);
 
-      const source = await loadSourceRecipe(sourceUid);
-      // A private, deleted or unknown recipe looks the same.
-      if (!source || source.deletedAt) throw notFound();
+      const { viaLink } = input;
+      const source = viaLink ? await viaLink.loadSource() : await loadSourceRecipe(sourceUid);
+      // A private, deleted or unknown recipe looks the same; so does a link
+      // revoked (or pointed elsewhere) since the caller resolved it.
+      if (!source || source.deletedAt || source.uid !== sourceUid) throw notFound();
       if (source.owner?.id === ownerId) {
         throw validationError([{ path: 'sourceUid', message: OWN_RECIPE }], OWN_RECIPE);
       }
-      if (!isCopyableBy(source, ownerId)) throw notFound();
+      if (!isCopyableBy(source, ownerId, viaLink !== undefined)) throw notFound();
 
       // Saving the same recipe again (another device, or a new uid after a
       // lost answer) answers with the copy that exists instead of a second one.
@@ -353,7 +365,8 @@ export const isUniqueViolation = (error: unknown): boolean =>
   (error as { code?: unknown }).code === UNIQUE_VIOLATION;
 
 /**
- * POST /recipes/:sourceUid/copies. One transaction under the caller's lock.
+ * POST /recipes/:sourceUid/copies and POST /shared-recipes/:token/copies
+ * (with `viaLink`). One transaction under the caller's lock.
  * A unique violation means a concurrent write won the same uid or the same
  * copy (index RECIPE_COPY_INDEX); running again answers with what won.
  */

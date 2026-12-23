@@ -107,8 +107,11 @@ Tabla `up_users`. Campos de Strapi: `username` (único, requerido), `email` (ún
 | `nameNormalized` | texto | — | Derivado con `normalizeName`: minúsculas y sin acentos. Sobre él busca `GET /recipes/public` |
 | `copiedFromUid` | texto (UUID), columna `copied_from_uid` | No | En una copia (API_SPECIFICATION §6): `uid` de la receta copiada. Copia, no relación: sobrevive a que el autor la elimine. Lo pone solo el servidor y ningún `PUT` lo cambia |
 | `copiedFromAuthor` | texto, columna `copied_from_author` | No | `username` del autor de la receta copiada, al copiarla |
+| `shareToken` | texto (43), columna `share_token`, privado | No | Token del enlace con que el dueño comparte la receta (API_SPECIFICATION §6, "Receta compartida"), mientras está compartida. Se guarda porque los dispositivos del dueño lo reciben por el feed (`share.token`); nadie más lo recibe |
+| `shareTokenHash` | texto (64), columna `share_token_hash`, privado | No | SHA-256 hexadecimal del token: `GET /shared-recipes/:token` busca por aquí (índice único parcial, §5), nunca por el token |
+| `sharedAt` | fecha y hora, columna `shared_at`, privado | No | Cuándo se creó el enlace (`share.createdAt`) |
 
-Más los campos comunes. Tabla `recipes`; `mealTypes` en la tabla de enlace `recipes_meal_types_lnk (recipe_id, meal_type_id, meal_type_ord)`; `image` en la tabla polimórfica de Strapi `files_related_mph`. Los tipos de comida se guardan en el orden del catálogo, no en el que los envió el cliente.
+Más los campos comunes. Al eliminar la receta, sus tres columnas de enlace quedan en nulo en la misma transacción (el enlace ya deja de funcionar con `deleted_at`). Tabla `recipes`; `mealTypes` en la tabla de enlace `recipes_meal_types_lnk (recipe_id, meal_type_id, meal_type_ord)`; `image` en la tabla polimórfica de Strapi `files_related_mph`. Los tipos de comida se guardan en el orden del catálogo, no en el que los envió el cliente.
 
 **Imagen.** El archivo lo gestiona el plugin de subida de Strapi (tabla `files`; en desarrollo, disco en `apps/backend/public/uploads`). Se sube solo por `PUT /recipes/:uid/image`. Strapi genera una miniatura de 245 × 156 (`thumbnail`) y una copia de 480 px de lado mayor (`small`, configurada en `config/plugins.ts` → `upload.breakpoints`); los ajustes de optimización, copias reducidas y rotación EXIF se fijan en cada arranque (`syncUploadSettings`). El nombre del archivo lo genera el servidor (`receta_<32 hex>_<10 hex>.<ext>`), con la extensión del tipo real detectado.
 
@@ -416,6 +419,7 @@ La sincronización de schema de Strapi solo elimina los índices que ella misma 
 | `components_plan_meals` | `components_plan_meals_seq_ck` | `CHECK (seq >= 0 AND seq <= 4)` | Hasta cinco espacios por día y tipo repetible. Un `NULL` pasa a propósito (filas de la versión anterior durante un despliegue); el arranque rellena los nulos con `0` antes de crearla. Si cambia `maxRepeatsPerDay` hay que reemplazarla a mano: se crea una sola vez por nombre |
 | `shopping_lists`, `shopping_list_items` | `<tabla>_uid_uq`, `<tabla>_owner_change_seq_idx` | Comunes a toda tabla sincronizable | Acceso por identificador; feed de cambios |
 | `shopping_lists` | `shopping_lists_plan_live_uq` | `UNIQUE (plan_id) WHERE deleted_at IS NULL` | Una lista viva por plan |
+| `recipes` | `recipes_share_token_hash_uq` | `UNIQUE (share_token_hash) WHERE share_token_hash IS NOT NULL` | Abrir una receta compartida por el hash de su token |
 | `shopping_lists` | `shopping_lists_share_token_hash_uq` | `UNIQUE (share_token_hash) WHERE share_token_hash IS NOT NULL` | Abrir una lista compartida por el hash de su token |
 | `shopping_list_members` | `shopping_list_members_list_user_uq` | `UNIQUE (list_id, user_id)` | Una membresía por usuario y lista |
 | `shopping_list_members` | `shopping_list_members_user_idx` | `(user_id)` | `GET /shared-lists`: las listas de un miembro |

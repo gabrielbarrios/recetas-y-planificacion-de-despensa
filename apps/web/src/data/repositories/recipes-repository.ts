@@ -12,7 +12,7 @@ import {
   type TableName,
   type Unsubscribe,
 } from '@despensa/shared';
-import type { Recipe, RecipeData, RecipeIngredient } from '@despensa/types';
+import type { Recipe, RecipeData, RecipeIngredient, RecipeShare } from '@despensa/types';
 import { recipeDataSchema } from '@despensa/validation';
 import type { LocalImageRow, LocalIngredient, LocalRecipe, LocalUnit } from '../local/records';
 import type { CatalogRef } from './catalog-repository';
@@ -199,7 +199,7 @@ export class RecipesRepository extends SyncedRepository<RecipeData, RecipeConten
 
   /**
    * Stores the copy the server just made of somebody else's public recipe
-   * (POST /recipes/:uid/copies). It is already on the server, so it is kept
+   * (POST /recipes/:uid/copies, or through a shared link). It is already on the server, so it is kept
    * as synced and nothing is queued. If the feed brought it first, the newer
    * version stays.
    */
@@ -213,6 +213,19 @@ export class RecipesRepository extends SyncedRepository<RecipeData, RecipeConten
     });
     this.notifyChange();
     return stored;
+  }
+
+  /**
+   * Writes on the device how the recipe is shared, as the share endpoints
+   * just answered. Not a content change: nothing is queued, and the feed
+   * brings the same value later.
+   */
+  async applyShare(recipeUid: string, share: RecipeShare | null): Promise<void> {
+    await this.store.transaction(['recipes'], async (tx) => {
+      const recipe = await tx.get<LocalRecipe>('recipes', recipeUid);
+      if (!recipe || recipe.deletedAt !== null) return;
+      await tx.put<LocalRecipe>('recipes', { ...recipe, share });
+    });
   }
 
   /** The user's live copy of the recipe `sourceUid` of somebody else, if any. */
@@ -290,6 +303,8 @@ export class RecipesRepository extends SyncedRepository<RecipeData, RecipeConten
       isSaved: false,
       // Who the recipe was copied from never changes with an edit.
       copiedFrom: existing?.copiedFrom ?? null,
+      // The link is not part of the content: only the share endpoints change it.
+      share: existing?.share ?? null,
     };
   }
 

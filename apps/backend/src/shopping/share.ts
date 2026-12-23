@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isShareToken } from '@despensa/shared';
 import type {
   SharedList,
@@ -13,6 +13,7 @@ import { lockSyncState, nextChangeSeq, type SqlExecutor } from '../sync/sync-sta
 import { findByUid, toIso } from '../sync/synced-resource';
 import { OWNER_COLUMN, USERS_TABLE } from '../sync/tables';
 import { notFound } from '../utils/api-error';
+import { hashShareToken, newShareToken, sameToken } from '../utils/share-token';
 import { isLaterMark, storedMark } from './items';
 import {
   SHOPPING_LIST_ITEMS_TABLE,
@@ -35,10 +36,9 @@ import {
  * Shopping lists shared by link (docs/API_SPECIFICATION.md §7, "Lista
  * compartida").
  *
- * - The owner creates the link (a token of 32 random bytes) and revokes it.
- *   The token is kept in the list header because the owner's devices get it
- *   through the change feed; it is looked up by its SHA-256 (unique index),
- *   never by the token itself, and compared in constant time once found.
+ * - The owner creates the link (a token of 32 random bytes, see
+ *   utils/share-token.ts) and revokes it. The token is kept in the list
+ *   header because the owner's devices get it through the change feed.
  * - Whoever opens the link must be signed in. The first visit of a user who
  *   is not the owner makes them a member of the list: they can read it and
  *   check its products through /shared-lists, nothing else. Members are not
@@ -48,18 +48,6 @@ import {
  * - Every write here takes the owner's lock and a changeSeq of the owner, so
  *   the owner's devices get the change through their feed.
  */
-
-export const hashShareToken = (token: string): string =>
-  createHash('sha256').update(token, 'utf8').digest('hex');
-
-const newShareToken = (): string => randomBytes(32).toString('base64url');
-
-/** Constant-time comparison of two tokens. */
-function sameToken(stored: string, presented: string): boolean {
-  const a = Buffer.from(stored, 'utf8');
-  const b = Buffer.from(presented, 'utf8');
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 interface PlanHead {
   id: number;

@@ -9,3 +9,4 @@ export * from './public-recipe';
 export * from './plan';
 export * from './shopping-list';
 export * from './shared-list';
+export * from './shared-recipe';

@@ -1,6 +1,6 @@
 import type { Recipe, RecipeImage } from '@despensa/types';
 import type { MealTypeKey, RecipeCost, RecipeDifficulty, RecipeVisibility } from '@despensa/shared';
-import { commonFields, type SyncedRow } from '../sync/synced-resource';
+import { commonFields, toIso, type SyncedRow } from '../sync/synced-resource';
 import { toAbsoluteUrl } from '../utils/public-url';
 
 interface NamedRef {
@@ -52,6 +52,10 @@ export interface RecipeRow extends SyncedRow {
   /** Set on copies of someone else's public recipe (./copy.ts). */
   copiedFromUid?: string | null;
   copiedFromAuthor?: string | null;
+  /** Secret of the link while the recipe is shared (./share.ts); null otherwise. */
+  shareToken?: string | null;
+  shareTokenHash?: string | null;
+  sharedAt?: string | Date | null;
 }
 
 /**
@@ -144,7 +148,15 @@ export function serializeRecipe(row: RecipeRow, viewer: RecipeViewer): Recipe {
     isOwner,
     isSaved: viewer.isSaved,
     copiedFrom: copiedFromOf(row),
+    // The link is a secret of the owner: nobody else ever gets it.
+    share: isOwner ? shareOf(row) : null,
   };
+}
+
+/** How a recipe is shared, as its owner sees it; null when it is not (or it is deleted). */
+export function shareOf(row: RecipeRow): Recipe['share'] {
+  if (row.deletedAt || !row.shareToken || !row.sharedAt) return null;
+  return { token: row.shareToken, createdAt: toIso(row.sharedAt) };
 }
 
 /** Credit of a copy: the recipe it was copied from and its author, as copied then. */

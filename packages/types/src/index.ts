@@ -47,6 +47,9 @@ import type {
   sharedListSchema,
   sharedListItemCheckSchema,
   sharedListsIndexSchema,
+  recipeShareResponseSchema,
+  sharedRecipeSchema,
+  sharedRecipeCopySchema,
 } from '@despensa/validation';
 
 export type {
@@ -165,3 +168,6 @@ export type SharedListItem = z.infer<typeof sharedListItemSchema>;
 export type SharedList = z.infer<typeof sharedListSchema>['data'];
 export type SharedListItemCheck = z.output<typeof sharedListItemCheckSchema>;
 export type SharedListSummary = z.infer<typeof sharedListsIndexSchema>['data'][number];
+export type RecipeShare = z.infer<typeof recipeShareResponseSchema>['data'];
+export type SharedRecipe = z.infer<typeof sharedRecipeSchema>['data'];
+export type SharedRecipeCopyInput = z.input<typeof sharedRecipeCopySchema>;

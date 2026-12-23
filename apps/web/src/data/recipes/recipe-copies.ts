@@ -1,5 +1,7 @@
+import type { Recipe } from '@despensa/types';
 import type { LocalRecipe } from '../local/records';
 import type { PublicRecipesApi } from '../api/public-recipes-api';
+import type { SharedRecipesApi } from '../api/shared-recipes-api';
 import type { RecipesRepository } from '../repositories/recipes-repository';
 
 /** Saving one's own recipe is not a thing: it is already in Recetas. */
@@ -13,6 +15,8 @@ export class OwnRecipeError extends Error {
 
 export interface RecipeCopiesOptions {
   api: Pick<PublicRecipesApi, 'copy'>;
+  /** Copies of a recipe shared by link (POST /shared-recipes/:token/copies). */
+  shared?: Pick<SharedRecipesApi, 'copy'>;
   recipes: Pick<RecipesRepository, 'adoptCopy'>;
   /**
    * Asks for a sync cycle: the copy may bring custom ingredients and units of
@@ -48,13 +52,33 @@ export class RecipeCopies {
 
   async save(source: { uid: string; isOwner: boolean }): Promise<LocalRecipe> {
     if (source.isOwner) throw new OwnRecipeError(source.uid);
-    let attempt = this.attempts.get(source.uid);
+    return this.copyOnce(`recipe:${source.uid}`, (uid, key) =>
+      this.options.api.copy(source.uid, uid, key),
+    );
+  }
+
+  /**
+   * "Guardar en mis recetas" on a recipe shared by link (TASKS P.2): the same
+   * as `save`, through the link. When the user already has a copy the server
+   * answers it, and that is the one stored.
+   */
+  async saveShared(token: string): Promise<LocalRecipe> {
+    const shared = this.options.shared;
+    if (!shared) throw new Error('RecipeCopies was created without the shared recipes API.');
+    return this.copyOnce(`shared:${token}`, (uid, key) => shared.copy(token, uid, key));
+  }
+
+  private async copyOnce(
+    source: string,
+    request: (uid: string, idempotencyKey: string) => Promise<Recipe>,
+  ): Promise<LocalRecipe> {
+    let attempt = this.attempts.get(source);
     if (!attempt) {
       attempt = { uid: this.newId(), key: this.newId() };
-      this.attempts.set(source.uid, attempt);
+      this.attempts.set(source, attempt);
     }
-    const copy = await this.options.api.copy(source.uid, attempt.uid, attempt.key);
-    this.attempts.delete(source.uid);
+    const copy = await request(attempt.uid, attempt.key);
+    this.attempts.delete(source);
     const stored = await this.options.recipes.adoptCopy(copy);
     this.options.requestSync?.();
     return stored;

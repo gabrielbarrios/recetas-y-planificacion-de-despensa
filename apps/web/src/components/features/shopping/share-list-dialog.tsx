@@ -1,17 +1,8 @@
 'use client';
 
-import { Copy, Link2, Link2Off, MessageCircle, Share2 } from 'lucide-react';
+import { Link2, Link2Off } from 'lucide-react';
 import { useState } from 'react';
-import {
-  Alert,
-  Button,
-  ConfirmDialog,
-  Dialog,
-  TextField,
-  buttonStyles,
-  showToast,
-  useAnnouncer,
-} from '@/components/ui';
+import { Alert, Button, ConfirmDialog, Dialog, showToast, useAnnouncer } from '@/components/ui';
 import {
   ListNotSyncedError,
   isNetworkError,
@@ -20,7 +11,10 @@ import {
   useWorkspace,
   type LocalShoppingList,
 } from '@/data';
+import { ShareLinkActions } from '../sharing/share-link-actions';
 import { planDatesText } from './shopping-text';
+
+export { whatsAppUrl } from '../sharing/share-link-actions';
 
 export const SHARE_DIALOG_TITLE = 'Compartir lista de compras';
 
@@ -30,11 +24,6 @@ export function shareMessage(planName: string, dates: string, url: string): stri
     `Te comparto la lista de compras «${planName}» (${dates}) para que la completemos juntos. ` +
     `Ábrela con tu cuenta de Despensa: ${url}`
   );
-}
-
-/** `https://wa.me/?text=…`: WhatsApp chooses the chat, the text is already written. */
-export function whatsAppUrl(message: string): string {
-  return `https://wa.me/?text=${encodeURIComponent(message)}`;
 }
 
 /** «Compartida con: @ana y @luis». */
@@ -76,8 +65,6 @@ export function ShareListDialog({ isOpen, onOpenChange, list, plan }: ShareListD
   const url = share ? sharedListUrl(window.location.origin, share.token) : null;
   const dates = planDatesText(plan.startDate, plan.endDate);
   const message = url ? shareMessage(plan.name, dates, url) : '';
-  const canUseShareSheet =
-    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const members = share?.members.map((member) => member.username) ?? [];
 
   const create = async () => {
@@ -90,27 +77,6 @@ export function ShareListDialog({ isOpen, onOpenChange, list, plan }: ShareListD
       setError(failureText(cause));
     } finally {
       setCreating(false);
-    }
-  };
-
-  const copy = async () => {
-    if (!url) return;
-    setError(null);
-    try {
-      await navigator.clipboard.writeText(url);
-      announce('Enlace copiado');
-      showToast({ variant: 'success', message: 'Enlace copiado' });
-    } catch {
-      setError('No pudimos copiar el enlace. Selecciónalo en el campo y cópialo.');
-    }
-  };
-
-  const openShareSheet = async () => {
-    if (!url) return;
-    try {
-      await navigator.share({ title: `Lista de compras: ${plan.name}`, text: message, url });
-    } catch {
-      // Closing the share sheet rejects too: nothing to tell.
     }
   };
 
@@ -140,37 +106,16 @@ export function ShareListDialog({ isOpen, onOpenChange, list, plan }: ShareListD
 
           {share && url ? (
             <>
-              <TextField label="Enlace de la lista" value={url} isReadOnly type="url" />
-              <div className="flex flex-col gap-2">
-                <a
-                  href={whatsAppUrl(message)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={buttonStyles({ variant: 'primary', className: 'w-full' })}
-                >
-                  <MessageCircle aria-hidden="true" size={20} />
-                  <span>Compartir por WhatsApp</span>
-                  <span className="sr-only">, se abre en otra pestaña</span>
-                </a>
-                {canUseShareSheet ? (
-                  <Button
-                    variant="secondary"
-                    icon={<Share2 aria-hidden="true" size={20} />}
-                    onPress={() => void openShareSheet()}
-                    className="w-full"
-                  >
-                    Compartir…
-                  </Button>
-                ) : null}
-                <Button
-                  variant="secondary"
-                  icon={<Copy aria-hidden="true" size={20} />}
-                  onPress={() => void copy()}
-                  className="w-full"
-                >
-                  Copiar enlace
-                </Button>
-              </div>
+              <ShareLinkActions
+                url={url}
+                fieldLabel="Enlace de la lista"
+                message={message}
+                sheetTitle={`Lista de compras: ${plan.name}`}
+                announce={announce}
+                onCopyFailed={() =>
+                  setError('No pudimos copiar el enlace. Selecciónalo en el campo y cópialo.')
+                }
+              />
               <p className="text-sm text-fg-muted">
                 {members.length > 0 ? membersText(members) : 'Todavía nadie ha abierto el enlace.'}
               </p>

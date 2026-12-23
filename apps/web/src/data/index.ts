@@ -42,6 +42,7 @@ export {
   type SharedListsIndexState,
   type ToggleOutcome,
 } from './hooks/shared-list';
+export { useSharedRecipe, type SharedRecipeLookup } from './hooks/shared-recipe';
 export { usePlan, usePlanDraft, usePlanRecipes, usePlans, type PlanLookup } from './hooks/plans';
 export {
   useShoppingList,
@@ -63,6 +64,7 @@ export type {
   ShoppingProgress,
 } from './local/records';
 export { OwnRecipeError } from './recipes/recipe-copies';
+export { RecipeNotSyncedError, sharedRecipeUrl } from './recipes/recipe-sharing';
 export { ListNotSyncedError, sharedListUrl } from './shopping/list-sharing';
 export {
   LastPlanMealError,

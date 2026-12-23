@@ -14,3 +14,9 @@ export function isShareToken(value: string): boolean {
 
 /** Public page of a shared list: a static route, the token in the query. */
 export const SHARED_LIST_PATH = '/compartida/';
+
+/**
+ * Page of a recipe shared by link (any own recipe, private ones included).
+ * Anyone with the link sees it without stores; saving a copy needs an account.
+ */
+export const SHARED_RECIPE_PATH = '/receta-compartida/';

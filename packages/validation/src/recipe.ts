@@ -9,6 +9,7 @@ import {
   youtubeWatchUrl,
 } from '@despensa/shared';
 import { quantitySchema } from './quantity';
+import { shareTokenSchema } from './shared-list';
 import { syncedResourceSchema, uidSchema, writeEnvelopeSchema } from './sync';
 import { cleanMultiline, lineSchema } from './text';
 
@@ -148,6 +149,11 @@ export const recipeSchema = syncedResourceSchema.extend({
    * The copy belongs to whoever saved it and is independent of the original.
    */
   copiedFrom: z.object({ recipeUid: uidSchema, authorName: z.string() }).nullable().default(null),
+  /**
+   * The link the owner shared this recipe by (PUT /recipes/:uid/share), or
+   * null. Only the owner ever receives it.
+   */
+  share: z.object({ token: shareTokenSchema, createdAt: z.string() }).nullable().default(null),
 });
 
 /**

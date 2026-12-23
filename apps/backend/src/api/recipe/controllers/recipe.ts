@@ -3,12 +3,14 @@ import { recipeEntity, isPublicLive } from '../../../sync/entities/recipe';
 import { copyRecipe } from '../../../recipes/copy';
 import { readUploadedImage, removeRecipeImage, setRecipeImage } from '../../../recipes/image';
 import { searchPublicRecipes } from '../../../recipes/public';
+import { shareRecipe, unshareRecipe } from '../../../recipes/share';
 import { findSavedRecipeIds } from '../../../recipes/saved';
 import { serializeRecipe, type RecipeRow } from '../../../recipes/serialize';
 import {
   createSyncedController,
   findByUid,
   readOpId,
+  readOptionalOpId,
   readUid,
 } from '../../../sync/synced-resource';
 import { notFound, validationError } from '../../../utils/api-error';
@@ -67,6 +69,26 @@ export default {
     const result = await copyRecipe({ ownerId: user.id, sourceUid, uid, opId });
     ctx.status = result.created ? 201 : 200;
     ctx.body = result.meta ? { data: result.record, meta: result.meta } : { data: result.record };
+  },
+
+  /** PUT /recipes/:uid/share: creates the share link, or answers the existing one. */
+  async share(ctx: Ctx): Promise<void> {
+    const user = requireUser(ctx);
+    const uid = readUid(ctx);
+    const opId = readOptionalOpId(ctx);
+    const result = await shareRecipe({ ownerId: user.id, uid, opId });
+    ctx.status = result.created ? 201 : 200;
+    ctx.body = { data: result.share };
+  },
+
+  /** DELETE /recipes/:uid/share: revokes the link. */
+  async unshare(ctx: Ctx): Promise<void> {
+    const user = requireUser(ctx);
+    const uid = readUid(ctx);
+    const opId = readOptionalOpId(ctx);
+    await unshareRecipe({ ownerId: user.id, uid, opId });
+    ctx.status = 204;
+    ctx.body = null;
   },
 
   /** PUT /recipes/:uid/image (multipart/form-data, field `file`). */

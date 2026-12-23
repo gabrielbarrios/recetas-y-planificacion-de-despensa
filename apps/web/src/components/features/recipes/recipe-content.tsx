@@ -44,10 +44,21 @@ export interface RecipeContentProps {
 
 /**
  * What a recipe is, the same for one's own and for somebody else's: picture,
- * facts, ingredients, steps and, when it has one, its video.
+ * facts, ingredients, steps and, when it has one, its video. The names of the
+ * meal types come from the account's catalog.
  */
-export function RecipeContent({ recipe, image, storeOf }: RecipeContentProps) {
+export function RecipeContent(props: RecipeContentProps) {
   const mealTypes = useMealTypes();
+  return <RecipeContentView {...props} mealTypes={mealTypes} />;
+}
+
+export interface RecipeContentViewProps extends RecipeContentProps {
+  /** Names of the meal types; a missing one shows its key. */
+  mealTypes: ReadonlyArray<{ key: string; name: string }> | undefined;
+}
+
+/** `RecipeContent` without an open account (a shared recipe seen by a visitor). */
+export function RecipeContentView({ recipe, image, storeOf, mealTypes }: RecipeContentViewProps) {
   const [imageFailed, setImageFailed] = useState<string | null>(null);
   const mealTypeNames = recipe.mealTypes.map(
     (key) => mealTypes?.find((item) => item.key === key)?.name ?? key,

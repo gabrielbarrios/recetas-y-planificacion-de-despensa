@@ -109,7 +109,10 @@ describe('Compras tab of a plan', () => {
       expect(
         within(market)
           .getAllByRole('checkbox')
-          .map((item) => item.getAttribute('aria-label') ?? item.closest('label')?.textContent),
+          .map(
+            (item) =>
+              document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent,
+          ),
       ).toEqual(['1 rama de canela', '3 piezas de limón']);
       expect(
         within(screen.getByRole('list', { name: 'Sin asignar' })).getByRole('checkbox', {

@@ -19,10 +19,12 @@ import type { ApiClient } from '../api/client';
 import { isApiError, isNetworkError } from '../api/errors';
 import { PublicRecipesApi } from '../api/public-recipes-api';
 import { SharedListsApi } from '../api/shared-lists-api';
+import { SharedRecipesApi } from '../api/shared-recipes-api';
 import { CatalogService } from '../catalog/catalog-service';
 import { ThumbnailCache } from '../images/thumbnail-cache';
 import { purgeLegacySavedRecipes } from '../local/legacy-saved-recipes';
 import { RecipeCopies } from '../recipes/recipe-copies';
+import { RecipeSharing } from '../recipes/recipe-sharing';
 import { IngredientsRepository } from '../repositories/ingredients-repository';
 import { PlanDraftsRepository } from '../repositories/plan-drafts-repository';
 import { PlansRepository } from '../repositories/plans-repository';
@@ -59,6 +61,8 @@ export interface Workspace {
   recipeCopies: RecipeCopies;
   /** Creating and revoking the link of a shopping list. */
   listSharing: ListSharing;
+  /** Creating and revoking the link of a recipe. */
+  recipeSharing: RecipeSharing;
   /** Lists other people shared with the user, read from the server (online only). */
   sharedLists: SharedListsApi;
   /** Remote reads of public recipes (Buscar and the detail of a recipe of somebody else). */
@@ -301,7 +305,14 @@ export class SessionManager {
     const plans = new PlansRepository({ ...shared, shoppingLists });
     // Never rejects: the outcome is left to the sync indicator.
     const requestSync = () => void sync.requestSync();
-    const recipeCopies = new RecipeCopies({ api: publicRecipes, recipes, requestSync });
+    const sharedRecipes = new SharedRecipesApi(api);
+    const recipeCopies = new RecipeCopies({
+      api: publicRecipes,
+      shared: sharedRecipes,
+      recipes,
+      requestSync,
+    });
+    const recipeSharing = new RecipeSharing({ api: sharedRecipes, recipes, requestSync });
     const sharedLists = new SharedListsApi(api);
     const listSharing = new ListSharing({
       api: sharedLists,
@@ -332,6 +343,7 @@ export class SessionManager {
       planDrafts,
       recipeCopies,
       listSharing,
+      recipeSharing,
       sharedLists,
       publicRecipes,
       publicSearch,

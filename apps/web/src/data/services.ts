@@ -1,6 +1,7 @@
 import { getPlatform } from '@/platform';
 import { createAuthApi, type AuthApi } from './api/auth-api';
 import { ApiClient } from './api/client';
+import { SharedRecipesApi } from './api/shared-recipes-api';
 import { DexieLocalStore, deleteLocalDatabase } from './local/dexie-store';
 import { SessionManager } from './session/session-manager';
 
@@ -8,6 +9,8 @@ export interface AppServices {
   api: ApiClient;
   auth: AuthApi;
   session: SessionManager;
+  /** Recipes shared by link: readable without a session. */
+  sharedRecipes: SharedRecipesApi;
 }
 
 const DEFAULT_API_URL = 'http://localhost:1337/api';
@@ -37,6 +40,6 @@ export function getServices(): AppServices {
     deleteStore: deleteLocalDatabase,
   });
 
-  services = { api, auth, session };
+  services = { api, auth, session, sharedRecipes: new SharedRecipesApi(api) };
   return services;
 }

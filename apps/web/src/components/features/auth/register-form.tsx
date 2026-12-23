@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { Alert, Button, TextField } from '@/components/ui';
 import { useSessionManager } from '@/data';
 import { AccountSwitchDialog, type AccountConflict } from './account-switch-dialog';
-import { SHARED_INTRO, useReturnTarget } from '../shell/session-gate';
+import { useReturnTarget } from '../shell/session-gate';
 import { AUTH_LINK, AuthScreen } from './auth-screen';
 import { FormErrorSummary } from './form-error-summary';
 import { useAuthForm } from './use-auth-form';
@@ -61,9 +61,7 @@ export function RegisterForm() {
   return (
     <AuthScreen
       title="Crea tu cuenta"
-      intro={
-        returnTarget.toSharedList ? SHARED_INTRO : 'Guarda tus recetas y arma tus planes de comida.'
-      }
+      intro={returnTarget.intro ?? 'Guarda tus recetas y arma tus planes de comida.'}
       footer={
         <p>
           ¿Ya tienes cuenta?{' '}

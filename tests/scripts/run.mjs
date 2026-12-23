@@ -415,6 +415,8 @@ async function main() {
     AUTH_RATE_LIMIT_MAX: '100000',
     WRITE_RATE_LIMIT_MAX: '100000',
     SEARCH_RATE_LIMIT_MAX: '100000',
+    // Per IP: every test shares 127.0.0.1.
+    SHARED_RECIPE_RATE_LIMIT_MAX: '100000',
   });
 
   const env = {
@@ -434,6 +436,8 @@ async function main() {
       WRITE_RATE_LIMIT_WINDOW_SECONDS: '60',
       SEARCH_RATE_LIMIT_MAX: '5',
       SEARCH_RATE_LIMIT_WINDOW_SECONDS: '60',
+      SHARED_RECIPE_RATE_LIMIT_MAX: '5',
+      SHARED_RECIPE_RATE_LIMIT_WINDOW_SECONDS: '60',
     });
     env.DESPENSA_LIMITED_API_URL = `http://localhost:${PORTS.apiLimited}/api`;
     env.DESPENSA_LIMITED_AUTH_MAX = '3';

@@ -34,6 +34,18 @@ export default {
     },
     {
       method: 'PUT',
+      path: '/recipes/:uid/share',
+      handler: 'recipe.share',
+      config: { middlewares: [writeRateLimit] },
+    },
+    {
+      method: 'DELETE',
+      path: '/recipes/:uid/share',
+      handler: 'recipe.unshare',
+      config: { middlewares: [writeRateLimit] },
+    },
+    {
+      method: 'PUT',
       path: '/recipes/:uid/image',
       handler: 'recipe.putImage',
       config: { middlewares: [uploadRateLimit] },

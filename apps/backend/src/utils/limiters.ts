@@ -49,6 +49,15 @@ export const savedCheckRateLimit = lazy(({ search }) =>
   createRateLimiter({ max: search.max, windowMs: search.windowMs, key: userKey }),
 );
 
+/** GET /shared-recipes/:token (public): per IP, signed in or not. */
+export const sharedRecipeRateLimit = lazy(({ sharedRecipe }) =>
+  createRateLimiter({
+    max: sharedRecipe.max,
+    windowMs: sharedRecipe.windowMs,
+    key: (ctx) => `ip:${ctx.request.ip}`,
+  }),
+);
+
 /** GET /shared-lists and GET /shared-lists/:token: same limit as the search, counted apart. */
 export const sharedListRateLimit = lazy(({ search }) =>
   createRateLimiter({ max: search.max, windowMs: search.windowMs, key: userKey }),

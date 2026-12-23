@@ -52,6 +52,7 @@ function Row({
       className="flex flex-wrap items-center justify-between gap-x-3 border-b border-line px-4 py-1 last:border-b-0"
     >
       <Checkbox
+        boxOnly
         isSelected={item.checked}
         onChange={(checked) => onToggle(item, checked)}
         className="min-w-0 flex-1 basis-56"

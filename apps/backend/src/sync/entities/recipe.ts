@@ -1,7 +1,7 @@
 import { normalizeName } from '@despensa/shared';
 import { recipeDataSchema } from '@despensa/validation';
 import type { Recipe } from '@despensa/types';
-import { RECIPE_UID } from '../../catalog/models';
+import { RECIPES_TABLE, RECIPE_UID } from '../../catalog/models';
 import { replaceRecipeComponents } from '../../recipes/components';
 import { resolveRecipeReferences, type RecipeReferences } from '../../recipes/references';
 import { RECIPE_POPULATE, serializeOwnRecipe } from '../../recipes/serialize';
@@ -46,4 +46,14 @@ export const recipeEntity: SyncedEntity<typeof recipeDataSchema, Recipe, RecipeR
   beforeWrite: ({ ownerId, data }) => resolveRecipeReferences(ownerId, data),
 
   afterSave: ({ trx, row, data, prepared }) => replaceRecipeComponents(trx, row.id, data, prepared),
+
+  // A deleted recipe drops its share link for good (recipes/share.ts): the
+  // link already stops working with the delete; this forgets the secret too.
+  afterDelete: async ({ trx, row }) => {
+    await trx.raw(
+      `UPDATE ${RECIPES_TABLE} SET share_token = NULL, share_token_hash = NULL, shared_at = NULL
+        WHERE id = ? AND share_token_hash IS NOT NULL`,
+      [row.id],
+    );
+  },
 };

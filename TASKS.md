@@ -193,6 +193,15 @@ Contrato hecho por ORQ: tipo de comida `complemento` ("Complemento", orden 11, s
 - [x] **O.3** QA · E2E de varios complementos en la revisión y el detalle del plan, accesibilidad
 - [x] **O.4** Video de YouTube en la receta: campo opcional abajo de Preparación (watch, youtu.be, shorts, embed); en el detalle, "Ver video" abre un diálogo con el reproductor (`youtube-nocookie.com`, pantalla completa permitida); al cerrar se detiene y el foco vuelve al botón; sin conexión se explica; las copias conservan el enlace
 
+## Mejoras solicitadas · 22 dic 2026
+
+Contrato hecho por ORQ (`recipe.share`, `/shared-recipes/:token`, `SHARED_RECIPE_PATH`). Decisiones: se puede compartir cualquier receta propia, incluso privada (solo quien tenga el enlace la ve); ver sin cuenta, copiar con cuenta.
+
+- [x] **P.0** FE · En Compras y la lista compartida solo la casilla marca un producto (`Checkbox boxOnly`)
+- [x] **P.1** BE · Compartir y anular receta; `GET /shared-recipes/:token` público con límite por IP; `POST /shared-recipes/:token/copies`
+- [x] **P.2** FE · "Compartir receta" (WhatsApp, copiar, dejar de compartir) y página `/receta-compartida/` con "Guardar en mis recetas"
+- [x] **P.3** QA · E2E del flujo con y sin sesión, privacidad y accesibilidad
+
 ## Fase 7 · Android
 
 - [ ] **7.1** Usuario · Instalar JDK, Android Studio y SDK; definir identificador de la app (Q-12) y Firebase (Q-09)

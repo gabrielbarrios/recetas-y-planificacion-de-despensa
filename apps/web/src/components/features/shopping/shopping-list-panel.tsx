@@ -72,6 +72,7 @@ function ProductRow({ row, mealTypeNames, onToggle }: RowProps) {
     >
       <div className="flex flex-wrap items-start justify-between gap-x-3">
         <Checkbox
+          boxOnly
           isSelected={row.checked}
           onChange={(checked) => onToggle(row.item, checked)}
           className="min-w-0 flex-1 basis-56"

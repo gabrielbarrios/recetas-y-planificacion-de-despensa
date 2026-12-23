@@ -1,7 +1,7 @@
 'use client';
 
 import { VISIBILITY_LABELS } from '@despensa/shared';
-import { CloudUpload, Globe, Lock, Pencil, Trash2 } from 'lucide-react';
+import { CloudUpload, Globe, Link2, Lock, Pencil, Share2, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
@@ -20,6 +20,7 @@ import { PublicRecipeDetail } from './public-recipe-detail';
 import { copiedFromText } from './recipe-card';
 import { RecipeContent } from './recipe-content';
 import { RecipeLoading, RecipeNotFound } from './recipe-states';
+import { ShareRecipeDialog } from './share-recipe-dialog';
 
 interface RecipeDetailProps {
   recipe: LocalRecipe;
@@ -39,6 +40,7 @@ function RecipeDetail({ recipe, onLeaving }: RecipeDetailProps) {
   const list = useMemo(() => [recipe], [recipe]);
   const image = useRecipeImageSources(list, FULL).get(recipe.uid) ?? null;
   const [isDeleting, setDeleting] = useState(false);
+  const [isSharing, setSharing] = useState(false);
 
   // A deleted store no longer counts as the place to buy (API_SPECIFICATION §5).
   // Its current name wins over the copy kept inside the recipe (it may have been renamed).
@@ -61,6 +63,11 @@ function RecipeDetail({ recipe, onLeaving }: RecipeDetailProps) {
         {recipe.syncState === 'pending' ? (
           <Badge tone="warning" icon={<CloudUpload />}>
             Pendiente de sincronizar
+          </Badge>
+        ) : null}
+        {recipe.isOwner && recipe.share ? (
+          <Badge tone="info" icon={<Link2 />}>
+            Compartida por enlace
           </Badge>
         ) : null}
         {recipe.isOwner ? null : (
@@ -136,6 +143,14 @@ function RecipeDetail({ recipe, onLeaving }: RecipeDetailProps) {
               Editar
             </ButtonLink>
             <Button
+              variant="secondary"
+              icon={<Share2 aria-hidden="true" size={20} />}
+              onPress={() => setSharing(true)}
+              className="w-full sm:w-auto"
+            >
+              Compartir receta
+            </Button>
+            <Button
               variant="destructive-outline"
               icon={<Trash2 aria-hidden="true" size={20} />}
               onPress={() => setDeleting(true)}
@@ -146,6 +161,10 @@ function RecipeDetail({ recipe, onLeaving }: RecipeDetailProps) {
           </div>
         ) : null}
       </div>
+
+      {recipe.isOwner ? (
+        <ShareRecipeDialog isOpen={isSharing} onOpenChange={setSharing} recipe={recipe} />
+      ) : null}
 
       <ConfirmDialog
         isOpen={isDeleting}

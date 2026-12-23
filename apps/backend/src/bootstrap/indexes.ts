@@ -11,6 +11,7 @@ import { assertPlanLayout } from '../plans/meals';
 import { PANTRY_PLANS_TABLE, PLAN_MEALS_TABLE } from '../plans/models';
 import { assertRecipeLayout } from '../recipes/components';
 import { RECIPE_COPY_INDEX } from '../recipes/copy';
+import { RECIPE_SHARE_INDEX } from '../recipes/share';
 import { PUBLIC_LIVE_SQL } from '../recipes/public';
 import { assertShoppingLayout } from '../shopping/items';
 import {
@@ -166,6 +167,14 @@ function definitions(strapi: Core.Strapi): IndexDefinition[] {
       columns: `${OWNER_COLUMN}, copied_from_uid`,
       unique: true,
       where: 'deleted_at IS NULL AND copied_from_uid IS NOT NULL',
+    },
+    // A shared recipe is found by the hash of its link's token (recipes/share.ts).
+    {
+      name: RECIPE_SHARE_INDEX,
+      table: RECIPES_TABLE,
+      columns: 'share_token_hash',
+      unique: true,
+      where: 'share_token_hash IS NOT NULL',
     },
     // A shared list is found by the hash of its link's token (shopping/share.ts).
     {

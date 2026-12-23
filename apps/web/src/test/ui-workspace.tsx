@@ -55,6 +55,7 @@ export async function openUiWorkspace(state: UiTestState): Promise<TestWorkspace
     recipes: ws.recipes,
     recipeCopies: ws.recipeCopies,
     listSharing: ws.listSharing,
+    recipeSharing: ws.recipeSharing,
     sharedLists: ws.sharedLists,
     plans: ws.plans,
     shoppingLists: ws.shoppingLists,

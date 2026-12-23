@@ -18,6 +18,7 @@ import type {
   PlanMeal,
   PublicRecipeSummary,
   Recipe,
+  RecipeShare,
   SharedListItem,
   ShoppingListShare,
 } from '@despensa/types';
@@ -26,6 +27,7 @@ import {
   publicRecipesQuerySchema,
   recipeCopySchema,
   sharedListItemCheckSchema,
+  sharedRecipeCopySchema,
   shoppingListItemCheckSchema,
   shoppingListWriteSchema,
 } from '@despensa/validation';
@@ -91,6 +93,8 @@ interface StoredRecord {
   image?: { url: string; thumbnailUrl: string; width: number; height: number } | null;
   /** Idempotency keys of the image writes already applied. */
   imageOpIds?: Set<string>;
+  /** Recipes only: the link it is shared by (only the share endpoints change it). */
+  share?: RecipeShare | null;
 }
 
 interface RecipeLine {
@@ -222,6 +226,7 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
       isSaved: false,
       copiedFrom: record.data.copiedFrom ?? null,
       videoUrl: record.data.videoUrl ?? null,
+      share: record.share ?? null,
     };
   };
 
@@ -528,32 +533,11 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
   /** Copies made, by Idempotency-Key: repeating the request answers the same copy. */
   const copiesByKey = new Map<string, string>();
 
-  /**
-   * POST /recipes/:sourceUid/copies: a copy of somebody else's public recipe
-   * as a new private recipe of the tester, without stores, with a reference to
-   * its author and a picture of its own.
-   */
-  const handleCopy = (call: RecordedCall, sourceUid: string): Response => {
-    const opId = call.headers.get('Idempotency-Key');
-    if (!opId) return errorResponse(400, 'BAD_REQUEST', 'Falta Idempotency-Key.');
-    const done = copiesByKey.get(opId);
-    const already = done ? records.get(done) : undefined;
-    if (already) return json(201, { data: serialize(already) });
-    const parsed = recipeCopySchema.safeParse(call.body);
-    if (!parsed.success) {
-      return errorResponse(422, 'VALIDATION_ERROR', 'Revisa la copia.', issues(parsed.error));
-    }
-    if (live(sourceUid, 'recipe')) {
-      return refusal('VALIDATION_ERROR', 'sourceUid', 'Esa receta ya es tuya.');
-    }
-    const source = visibleForeign(sourceUid);
-    if (!source) return errorResponse(404, 'NOT_FOUND', 'No existe.');
-    const { uid } = parsed.data.data;
-    if (records.has(uid)) return refusal('VALIDATION_ERROR', 'uid', 'Ese uid ya existe.');
-    const { recipe } = source;
+  /** A new private recipe of the tester out of `recipe`: no stores, its author, its own picture. */
+  const makeCopy = (recipe: Recipe, uid: string, opId: string): StoredRecord => {
     seq += 1;
     imageCounter += 1;
-    const copy: StoredRecord = {
+    return {
       entity: 'recipe',
       uid,
       version: 1,
@@ -588,6 +572,31 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
           }
         : null,
     };
+  };
+
+  /**
+   * POST /recipes/:sourceUid/copies: a copy of somebody else's public recipe
+   * as a new private recipe of the tester, without stores, with a reference to
+   * its author and a picture of its own.
+   */
+  const handleCopy = (call: RecordedCall, sourceUid: string): Response => {
+    const opId = call.headers.get('Idempotency-Key');
+    if (!opId) return errorResponse(400, 'BAD_REQUEST', 'Falta Idempotency-Key.');
+    const done = copiesByKey.get(opId);
+    const already = done ? records.get(done) : undefined;
+    if (already) return json(201, { data: serialize(already) });
+    const parsed = recipeCopySchema.safeParse(call.body);
+    if (!parsed.success) {
+      return errorResponse(422, 'VALIDATION_ERROR', 'Revisa la copia.', issues(parsed.error));
+    }
+    if (live(sourceUid, 'recipe')) {
+      return refusal('VALIDATION_ERROR', 'sourceUid', 'Esa receta ya es tuya.');
+    }
+    const source = visibleForeign(sourceUid);
+    if (!source) return errorResponse(404, 'NOT_FOUND', 'No existe.');
+    const { uid } = parsed.data.data;
+    if (records.has(uid)) return refusal('VALIDATION_ERROR', 'uid', 'Ese uid ya existe.');
+    const copy = makeCopy(source.recipe, uid, opId);
     records.set(uid, copy);
     copiesByKey.set(opId, uid);
     return json(201, { data: serialize(copy) });
@@ -929,6 +938,113 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
     }
   };
 
+  /** Recipes of other users shared by link, by token: the uid of the recipe in `foreign`. */
+  const foreignSharedRecipes = new Map<string, string>();
+
+  /** The tester's live copy of the recipe `recipeUid` of somebody else. */
+  const copyOf = (recipeUid: string): StoredRecord | undefined =>
+    [...records.values()].find(
+      (record) =>
+        record.entity === 'recipe' &&
+        !record.deletedAt &&
+        (record.data.copiedFrom as { recipeUid?: string } | null | undefined)?.recipeUid ===
+          recipeUid,
+    );
+
+  /** What a shared link leads to: one of the tester's recipes, or one of somebody else. */
+  const sharedRecipeOf = (
+    token: string,
+  ): { own: StoredRecord; recipe: Recipe } | { own: null; recipe: Recipe } | null => {
+    const own = [...records.values()].find(
+      (record) => record.entity === 'recipe' && !record.deletedAt && record.share?.token === token,
+    );
+    if (own) return { own, recipe: serialize(own) as unknown as Recipe };
+    const uid = foreignSharedRecipes.get(token);
+    const other = uid ? foreign.get(uid) : undefined;
+    return other ? { own: null, recipe: other.recipe } : null;
+  };
+
+  /** PUT and DELETE /recipes/:uid/share (owner). */
+  const handleRecipeShare = (call: RecordedCall, uid: string): Response => {
+    const recipe = live(uid, 'recipe');
+    if (!recipe) return errorResponse(404, 'NOT_FOUND', 'No existe.');
+    if (call.method === 'PUT') {
+      if (recipe.share) return json(200, { data: recipe.share });
+      recipe.share = { token: newShareToken(), createdAt: '2026-12-22T12:00:00.000Z' };
+      bump(recipe);
+      return json(201, { data: recipe.share });
+    }
+    if (call.method === 'DELETE') {
+      if (recipe.share) {
+        recipe.share = null;
+        bump(recipe);
+      }
+      return new Response(null, { status: 204 });
+    }
+    return errorResponse(404, 'NOT_FOUND', 'No existe.');
+  };
+
+  /**
+   * GET /shared-recipes/:token (public: the session is optional) and
+   * POST /shared-recipes/:token/copies (signed in).
+   */
+  const handleSharedRecipes = (call: RecordedCall, signedIn: boolean): Response | null => {
+    const match = /^\/shared-recipes\/([^/]+)(\/copies)?$/.exec(call.path);
+    if (!match?.[1]) return null;
+    const token = decodeURIComponent(match[1]);
+    const found = sharedRecipeOf(token);
+    if (!found) return errorResponse(404, 'NOT_FOUND', 'Este enlace ya no está disponible.');
+    const { own, recipe } = found;
+
+    if (call.method === 'GET' && !match[2]) {
+      const copy = signedIn && !own ? copyOf(recipe.uid) : undefined;
+      return json(200, {
+        data: {
+          // As other users see it: no places to buy, no link.
+          recipe: {
+            ...recipe,
+            ingredients: recipe.ingredients.map((line) => ({
+              ...line,
+              storeUid: null,
+              storeName: null,
+            })),
+            isOwner: signedIn && own !== null,
+            isSaved: false,
+            share: null,
+          },
+          ownerName: own ? 'tester' : recipe.owner.username,
+          isOwner: signedIn && own !== null,
+          copyUid: copy?.uid ?? null,
+        },
+      });
+    }
+
+    if (call.method === 'POST' && match[2]) {
+      if (!signedIn) return errorResponse(401, 'UNAUTHENTICATED', 'Inicia sesión.');
+      const opId = call.headers.get('Idempotency-Key');
+      if (!opId) return errorResponse(400, 'BAD_REQUEST', 'Falta Idempotency-Key.');
+      const done = copiesByKey.get(opId);
+      const already = done ? records.get(done) : undefined;
+      if (already) return json(201, { data: serialize(already) });
+      const parsed = sharedRecipeCopySchema.safeParse(call.body);
+      if (!parsed.success) {
+        return errorResponse(422, 'VALIDATION_ERROR', 'Revisa la copia.', issues(parsed.error));
+      }
+      if (own) return refusal('VALIDATION_ERROR', 'token', 'Esa receta ya es tuya.');
+      const existing = copyOf(recipe.uid);
+      if (existing) {
+        return json(200, { data: serialize(existing), meta: { resolvedTo: 'existing' } });
+      }
+      const { uid } = parsed.data.data;
+      if (records.has(uid)) return refusal('VALIDATION_ERROR', 'uid', 'Ese uid ya existe.');
+      const copy = makeCopy(recipe, uid, opId);
+      records.set(uid, copy);
+      copiesByKey.set(opId, uid);
+      return json(201, { data: serialize(copy) });
+    }
+    return errorResponse(404, 'NOT_FOUND', 'No existe.');
+  };
+
   const handle = (call: RecordedCall): Response => {
     if (call.method === 'POST' && call.path === '/auth/refresh') {
       if (!refreshAllowed) return errorResponse(401, 'UNAUTHENTICATED', 'Sesión inválida.');
@@ -937,8 +1053,21 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
       return json(200, { jwt: validToken });
     }
 
-    if (call.headers.get('Authorization') !== `Bearer ${validToken}`) {
+    const authorization = call.headers.get('Authorization');
+    // The shared recipe page is public: no session is fine, a bad one is not.
+    if (call.path.startsWith('/shared-recipes/') && call.method === 'GET' && !authorization) {
+      return handleSharedRecipes(call, false) ?? errorResponse(404, 'NOT_FOUND', 'No existe.');
+    }
+    if (authorization !== `Bearer ${validToken}`) {
       return errorResponse(401, 'UNAUTHENTICATED', 'Token inválido o expirado.');
+    }
+    if (call.path.startsWith('/shared-recipes/')) {
+      const answer = handleSharedRecipes(call, true);
+      if (answer) return answer;
+    }
+    const recipeShareMatch = /^\/recipes\/([^/]+)\/share$/.exec(call.path);
+    if (recipeShareMatch?.[1]) {
+      return handleRecipeShare(call, decodeURIComponent(recipeShareMatch[1]));
     }
 
     if (call.method === 'GET' && call.path === '/sync/changes') {
@@ -1176,6 +1305,7 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
         isSaved: false,
         copiedFrom: null,
         videoUrl: null,
+        share: null,
         ...overrides,
       };
       foreign.set(recipe.uid, { recipe, visible: true });
@@ -1257,6 +1387,16 @@ export function createFakeServer(options: { catalog?: Catalog } = {}) {
       entry.items[at] = { ...item, checked, checkedAt: new Date().toISOString(), checkedBy };
     },
     foreignShared,
+    /** Somebody else shares one of their recipes (`publishForeign` first) by link: its token. */
+    shareForeignRecipe(uid: string): string {
+      const token = newShareToken();
+      foreignSharedRecipes.set(token, uid);
+      return token;
+    },
+    /** Its owner stopped sharing it: the link answers 404. */
+    revokeForeignRecipe(token: string) {
+      foreignSharedRecipes.delete(token);
+    },
     /**
      * The list generated again "on another device": same products unless
      * `change` says otherwise, a new version of the list and of each product.

@@ -117,6 +117,8 @@ describe('PUT /recipes/:uid — create (API_SPECIFICATION §5)', () => {
       isSaved: false,
       // Only copies of somebody else's recipe carry a credit (§6).
       copiedFrom: null,
+      // Not shared by link (§6, "Receta compartida").
+      share: null,
     });
 
     // GET returns the very same thing.

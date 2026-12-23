@@ -261,7 +261,8 @@ Implementado en la Fase 2; `GET /recipes/public`, en la Fase 3. Esquemas en `pac
   "owner": { "username": "gabriel" },
   "isOwner": true,
   "isSaved": false,
-  "copiedFrom": null                       // o { "recipeUid": "…", "authorName": "ana" } en una copia (§6)
+  "copiedFrom": null,                      // o { "recipeUid": "…", "authorName": "ana" } en una copia (§6)
+  "share": null                            // o { "token": "…", "createdAt": "…" }: solo el dueño (§6, "Receta compartida")
 }
 ```
 
@@ -277,6 +278,7 @@ Es exactamente `recipeSchema`. Reglas de la respuesta:
 - `mealTypes` se devuelve en el orden del catálogo, no en el que se envió.
 - `videoUrl` (TASKS O.4): video de YouTube de la receta, siempre en la forma canónica `https://www.youtube.com/watch?v=<id>`, o `null`. Es parte pública de la receta: lo ve cualquiera que pueda leerla (también quien no es el dueño) y las copias lo conservan (§6). El resumen de `GET /recipes/public` no lo trae.
 - `image.url` y `image.thumbnailUrl` son URL absolutas (ver "Imagen").
+- `share`: el enlace con que el dueño compartió la receta (§6, "Receta compartida"), o `null`. **Solo lo recibe el dueño** (sus respuestas y su feed); cualquier otro lector, y la lectura compartida, siempre reciben `null`.
 
 ### Endpoints
 
@@ -289,6 +291,8 @@ Es exactamente `recipeSchema`. Reglas de la respuesta:
 | `DELETE /recipes/:uid/image` | Quita la imagen. `200 { data: receta }` | Igual que `PUT` |
 | `GET /recipes/public` | Búsqueda global de recetas públicas. `200 { data: [resumen…], meta }` | Autenticado |
 | `POST /recipes/:uid/copies` | Guarda una copia propia de la receta pública ajena `:uid` (§6). `201`/`200 { data: receta }` | Autenticado. Receta privada, eliminada o inexistente: `404`; propia: `422` |
+| `PUT /recipes/:uid/share` | Crea el enlace para compartir (§6). `201`/`200 { data: { token, createdAt } }` | Solo dueño, receta viva (también privada). Ajena, eliminada o inexistente: `404` |
+| `DELETE /recipes/:uid/share` | Revoca el enlace. `204` | Igual que `PUT /recipes/:uid/share` |
 
 Las recetas propias no tienen endpoint de listado: llegan por el feed de cambios (`entity: "recipe"`, con la receta completa en `record`) y se filtran en local. El feed solo trae recetas del propio usuario.
 
@@ -440,6 +444,37 @@ Reglas, dentro de una transacción con el bloqueo de quien guarda:
 Límite: el de escrituras sincronizables (§10). La copia aparece en el feed de quien guarda, nunca en el del autor. Después de guardar, `isSaved` de la receta original es `true` para ese usuario hasta que elimine su copia; eliminada, puede volver a guardarla (copia nueva, `uid` nuevo).
 
 **Planes.** Si un plan recibe el `uid` de una receta ajena de la que el usuario tiene una copia viva, la comida se guarda apuntando a **la copia** (su `uid` y su nombre); así sigue funcionando una escritura encolada por un cliente que aún conocía el original.
+
+### Receta compartida
+
+Implementado el 22 dic 2026 (TASKS P.1; `apps/backend/src/recipes/share.ts`; pruebas en `tests/api/shared-recipes.test.ts`). Esquemas en `packages/validation/src/shared-recipe.ts`. El dueño comparte **cualquier receta suya, también privada**, con un enlace `SHARED_RECIPE_PATH` + token (`packages/shared`). Quien tiene el enlace **la ve sin cuenta**; guardar una copia exige sesión.
+
+| Método y ruta | Quién | Descripción |
+|---|---|---|
+| `PUT /recipes/:uid/share` | Dueño | Crea el enlace: `201 { data: { token, createdAt } }` (`recipeShareResponseSchema`). Si ya existe: `200` con el mismo, sin escribir |
+| `DELETE /recipes/:uid/share` | Dueño | Revoca el enlace. `204`. Sin enlace: `204` sin cambios |
+| `GET /shared-recipes/:token` | **Cualquiera, con o sin sesión** | Lee la receta (`sharedRecipeSchema`) |
+| `POST /shared-recipes/:token/copies` | Cualquier usuario con sesión | Guarda una copia (`sharedRecipeCopySchema`); mismas reglas y respuestas que `POST /recipes/:uid/copies` |
+
+**El enlace.** Mismo token que la lista compartida (§7): 32 bytes aleatorios en base64url (43 caracteres), guardado en la receta junto con su SHA-256 (índice único parcial); se busca por el hash y se compara en tiempo constante (`apps/backend/src/utils/share-token.ts`, compartido con las listas). Crearlo y revocarlo son una versión nueva de la receta (`version + 1` y un `changeSeq` del dueño): `share` llega por el feed a sus otros dispositivos. `PUT /recipes/:uid` no lo toca. Las dos rutas del dueño aceptan `Idempotency-Key` opcional y cuentan como escrituras sincronizables. Otro usuario (aunque la receta sea pública), una receta eliminada o un `uid` inexistente: `404`, sin escribir. Eliminar la receta deja el enlace sin efecto al instante; revocar y volver a compartir da un token nuevo y el anterior deja de funcionar.
+
+> Igual que en la lista, `PUT /share` responde solo `share`: el cliente toma la nueva `version` de la receta del feed antes de editarla; si no, su `PUT /recipes/:uid` responde `409 VERSION_CONFLICT` con la receta actual.
+
+**`GET /shared-recipes/:token`**
+
+```jsonc
+{ "data": { "recipe": { /* §5 como la ve otro usuario: storeUid/storeName null, share null */ },
+            "ownerName": "gabriel", "isOwner": false, "copyUid": null } }
+```
+
+- Ruta pública: sin cabecera `Authorization` responde igual, con `isOwner: false` y `copyUid: null`. Con un access token válido calcula `isOwner` (también `recipe.isOwner`) y `copyUid`, el `uid` de la copia viva de quien lee (`recipe.isSaved` es `true` en ese caso). Un token de acceso **inválido o vencido** responde `401` como en cualquier ruta: el cliente lo renueva o repite la petición sin él.
+- La receta sale como la ve cualquier otro usuario, **también para el dueño**: sin tiendas y con `share: null`. Las URL de imagen son las mismas que las de una receta pública. Nunca lleva el token, el id ni el correo del dueño; `ownerName` es su `username`.
+- Una receta privada compartida sigue siendo privada en todo lo demás: no aparece en `GET /recipes/public` y `GET /recipes/:uid` sigue respondiendo `404` a otros usuarios.
+- Token mal formado, desconocido, revocado, de una receta eliminada o de un dueño que ya no existe: `404 NOT_FOUND` idéntico.
+- Cabeceras `Cache-Control: no-store` y `X-Robots-Tag: noindex` (también en el `POST`).
+- Límite propio **por IP** (§10), con o sin sesión.
+
+**`POST /shared-recipes/:token/copies`** — cabecera `Idempotency-Key` obligatoria y body `{ "data": { "uid": "…" } }`. Copia la receta detrás del enlace **aunque sea privada**; todo lo demás es la copia de §6: sin tiendas, conserva el video, duplica la imagen, `copiedFrom = { recipeUid, authorName }`, `201` nueva; `200` si el `uid` ya es esa copia; `200` con `meta: { resolvedTo: "existing", existingUid }` si ya hay otra copia viva; `422` "No puedes guardar una receta tuya." para el dueño; `401` sin sesión; `404` con un token malo, revocado o de una receta eliminada (el enlace se vuelve a comprobar dentro de la transacción de la copia). La copia ya hecha no depende del enlace: revocarlo no la toca. `POST /recipes/:uid/copies` con el `uid` de la receta privada sigue respondiendo `404`.
 
 ### Enlaces de guardada (heredado)
 
@@ -787,12 +822,13 @@ Todas exigen sesión (`401` sin ella). Las dos rutas del dueño aceptan `Idempot
 | `GET /recipes/public` | 60 por minuto por usuario | Implementado |
 | `POST /saved-recipes/check` | 60 por minuto por usuario, con contador propio (no comparte el de la búsqueda) | Implementado |
 | `GET /shared-lists` y `GET /shared-lists/:token` | 60 por minuto por usuario (`SEARCH_RATE_LIMIT_*`), con contador propio. `PATCH /shared-lists/…`, `POST /recipes/:uid/copies` y `PUT`/`DELETE /shopping-lists/:uid/share` cuentan como escrituras sincronizables | Implementado |
+| `GET /shared-recipes/:token` (pública) | 60 por minuto **por IP**, con o sin sesión (`SHARED_RECIPE_RATE_LIMIT_MAX`, `SHARED_RECIPE_RATE_LIMIT_WINDOW_SECONDS`). `POST /shared-recipes/:token/copies` y `PUT`/`DELETE /recipes/:uid/share` cuentan como escrituras sincronizables | Implementado |
 | Subida de imágenes (`PUT /recipes/:uid/image`) | 30 por hora por usuario. `DELETE /recipes/:uid/image` cuenta como escritura sincronizable | Implementado |
 | Tamaño de un cuerpo `multipart` | 5 MB (`413 FILE_TOO_LARGE`) | Implementado |
 
 - Al excederlo: `429 RATE_LIMITED` con `Retry-After` en segundos hasta que se reinicia la ventana. Cuentan todas las peticiones, también las rechazadas por validación.
 - `POST /auth/refresh`, `POST /auth/logout` y las demás lecturas no tienen límite propio.
-- Configurable por entorno (`AUTH_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MINUTES`, `WRITE_RATE_LIMIT_MAX`, `WRITE_RATE_LIMIT_WINDOW_SECONDS`, `UPLOAD_RATE_LIMIT_MAX`, `UPLOAD_RATE_LIMIT_WINDOW_MINUTES`, `SEARCH_RATE_LIMIT_MAX`, `SEARCH_RATE_LIMIT_WINDOW_SECONDS`, `BODY_JSON_LIMIT`); las pruebas automatizadas suben los de autenticación.
+- Configurable por entorno (`AUTH_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MINUTES`, `WRITE_RATE_LIMIT_MAX`, `WRITE_RATE_LIMIT_WINDOW_SECONDS`, `UPLOAD_RATE_LIMIT_MAX`, `UPLOAD_RATE_LIMIT_WINDOW_MINUTES`, `SEARCH_RATE_LIMIT_MAX`, `SEARCH_RATE_LIMIT_WINDOW_SECONDS`, `SHARED_RECIPE_RATE_LIMIT_MAX`, `SHARED_RECIPE_RATE_LIMIT_WINDOW_SECONDS`, `BODY_JSON_LIMIT`); las pruebas automatizadas suben los de autenticación.
 - Los contadores viven en memoria del proceso (ventana fija): se reinician al reiniciar el servidor y, si algún día hubiera varias instancias, cada una contaría por separado.
 - Detrás de un proxy inverso hay que activar `TRUST_PROXY=true` para que la IP sea la del cliente.
 
@@ -800,7 +836,8 @@ Todas exigen sesión (`401` sin ella). Las dos rutas del dueño aceptan `Idempot
 
 | Recurso | Dueño | Otro usuario autenticado | Sin autenticar |
 |---|---|---|---|
-| Receta privada | Leer, editar, eliminar, cambiar imagen | `404` (también al copiarla) | `401` |
+| Receta privada | Leer, editar, eliminar, cambiar imagen, compartir y revocar | `404` (también al copiarla y al compartirla), salvo por su enlace | `401`, salvo por su enlace |
+| Receta compartida (`/shared-recipes/:token`) | Leer (`isOwner: true`, sin tiendas). Copiarla: `422` | Leer y guardar (copiar), aunque sea privada. Compartir o revocar: `404` | Leer. Copiar: `401` |
 | Receta pública | Leer, editar, eliminar, cambiar imagen. Copiarla: `422` | Leer, guardar (copiar). Editar, eliminar o cambiar la imagen: `403` | `401` |
 | Receta eliminada | `404` al leer y en los endpoints de imagen; `PUT` responde `409 VERSION_CONFLICT` y `DELETE` `204` (§1) | `404` | `401` |
 | Tiendas, planes, guardadas, personalizados | Todo | `404` | `401` |
@@ -809,7 +846,7 @@ Todas exigen sesión (`401` sin ella). Las dos rutas del dueño aceptan `Idempot
 | Catálogo global | Leer | Leer | `401` |
 | Moderación (§12) | Solo administradores del panel con rol Super Admin; un token de usuario responde `401` | | `401` |
 
-Los permisos por rol se definen en código (`apps/backend/src/bootstrap/permissions.ts`) y se sincronizan con la base en cada arranque: el rol público solo puede llamar a las rutas públicas de §2 y el rol autenticado solo a las rutas de este documento. Un permiso activado a mano en el panel no sobrevive al reinicio.
+Los permisos por rol se definen en código (`apps/backend/src/bootstrap/permissions.ts`) y se sincronizan con la base en cada arranque: el rol público solo puede llamar a las rutas públicas de §2 y a `GET /shared-recipes/:token`, y el rol autenticado solo a las rutas de este documento. Un permiso activado a mano en el panel no sobrevive al reinicio.
 
 Cada fila de esta tabla tiene una prueba automatizada en `tests/api` (ver [TESTING_STRATEGY.md](TESTING_STRATEGY.md)).
 

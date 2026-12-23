@@ -162,6 +162,7 @@ export const RECIPE_KEYS = [
   'name',
   'owner',
   'servings',
+  'share',
   'steps',
   'uid',
   'updatedAt',

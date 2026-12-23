@@ -9,9 +9,11 @@ import { createInMemoryLocks } from '@/platform';
 import { ApiClient } from '@/data/api/client';
 import { PublicRecipesApi } from '@/data/api/public-recipes-api';
 import { SharedListsApi } from '@/data/api/shared-lists-api';
+import { SharedRecipesApi } from '@/data/api/shared-recipes-api';
 import { CatalogService } from '@/data/catalog/catalog-service';
 import { DexieLocalStore } from '@/data/local/dexie-store';
 import { RecipeCopies } from '@/data/recipes/recipe-copies';
+import { RecipeSharing } from '@/data/recipes/recipe-sharing';
 import { IngredientsRepository } from '@/data/repositories/ingredients-repository';
 import { PlanDraftsRepository } from '@/data/repositories/plan-drafts-repository';
 import { PlansRepository } from '@/data/repositories/plans-repository';
@@ -85,7 +87,9 @@ export function createTestWorkspace(
   const planDrafts = new PlanDraftsRepository({ store });
   const publicRecipes = new PublicRecipesApi(api);
   const sharedLists = new SharedListsApi(api);
-  const recipeCopies = new RecipeCopies({ api: publicRecipes, recipes });
+  const sharedRecipes = new SharedRecipesApi(api);
+  const recipeCopies = new RecipeCopies({ api: publicRecipes, shared: sharedRecipes, recipes });
+  const recipeSharing = new RecipeSharing({ api: sharedRecipes, recipes });
   const listSharing = new ListSharing({ api: sharedLists, shoppingLists });
   const publicSearch = new PublicRecipeSearch({
     api: publicRecipes,
@@ -108,6 +112,8 @@ export function createTestWorkspace(
     recipes,
     recipeCopies,
     listSharing,
+    recipeSharing,
+    sharedRecipes,
     sharedLists,
     plans,
     shoppingLists,

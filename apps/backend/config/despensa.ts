@@ -13,6 +13,7 @@ export interface DespensaConfig {
     write: { max: number; windowMs: number };
     upload: { max: number; windowMs: number };
     search: { max: number; windowMs: number };
+    sharedRecipe: { max: number; windowMs: number };
   };
   /** Conversion of saved links into copies at every start (src/recipes/migrate-saved.ts). */
   savedRecipesMigration: { enabled: boolean };
@@ -53,6 +54,12 @@ const config = ({ env }: Core.Config.Shared.ConfigParams): DespensaConfig => ({
     search: {
       max: env.int('SEARCH_RATE_LIMIT_MAX', 60),
       windowMs: env.int('SEARCH_RATE_LIMIT_WINDOW_SECONDS', 60) * 1000,
+    },
+    // Opening a recipe shared by link (GET /shared-recipes/:token, public):
+    // per IP, so it also holds without a session and slows token guessing.
+    sharedRecipe: {
+      max: env.int('SHARED_RECIPE_RATE_LIMIT_MAX', 60),
+      windowMs: env.int('SHARED_RECIPE_RATE_LIMIT_WINDOW_SECONDS', 60) * 1000,
     },
   },
   savedRecipesMigration: {

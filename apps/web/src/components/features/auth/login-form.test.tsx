@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as DataModule from '@/data';
 import { ApiError, NetworkError, type SessionState, type SignInResult } from '@/data';
-import { SHARED_INTRO } from '../shell/session-gate';
+import { SHARED_INTRO, SHARED_RECIPE_INTRO } from '../shell/session-gate';
 import { LoginForm } from './login-form';
 import { RegisterForm } from './register-form';
 
@@ -383,6 +383,33 @@ describe('LoginForm', () => {
         ),
       );
       expect(screen.queryByText(SHARED_INTRO)).toBeNull();
+    });
+  });
+
+  describe('arriving to save a shared recipe', () => {
+    const next = '/receta-compartida/?t=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde';
+    const query = `?next=${encodeURIComponent(next)}`;
+
+    afterEach(() => window.history.replaceState(null, '', '/'));
+
+    it('login and registro say why an account is needed and keep the way back', async () => {
+      window.history.replaceState(null, '', `/login/${query}`);
+      const { unmount } = render(<LoginForm />);
+      expect(await screen.findByText(SHARED_RECIPE_INTRO)).toBeInTheDocument();
+      expect(screen.queryByText(SHARED_INTRO)).toBeNull();
+      expect(screen.getByRole('link', { name: 'Crear cuenta' })).toHaveAttribute(
+        'href',
+        `/registro/${query}`,
+      );
+      unmount();
+
+      window.history.replaceState(null, '', `/registro/${query}`);
+      render(<RegisterForm />);
+      expect(await screen.findByText(SHARED_RECIPE_INTRO)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute(
+        'href',
+        `/login/${query}`,
+      );
     });
   });
 });

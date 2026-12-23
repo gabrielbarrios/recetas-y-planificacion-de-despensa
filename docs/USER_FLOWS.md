@@ -88,6 +88,11 @@ Si la receta tiene video, después de la preparación aparece **Ver video**: abr
 | Propia | Editar, Eliminar (con confirmación) |
 | Copia de una receta ajena | Las mismas que una propia (es del usuario). Muestra "Receta de @autor" y, con conexión, "Ver receta original" |
 
+### Compartir receta (22 dic 2026)
+
+- En el detalle de una receta propia (incluidas copias), **Compartir receta** abre "Compartir receta": "Crear enlace", el enlace en un campo de solo lectura, "Compartir por WhatsApp", "Copiar enlace", "Compartir…" si el sistema lo ofrece y "Dejar de compartir" (con confirmación). Se puede compartir una receta privada: solo la ve quien tenga el enlace y no aparece en Buscar. Requiere conexión; el detalle muestra "Compartida por enlace" mientras el enlace exista.
+- **`/receta-compartida/?t=`** se ve sin cuenta: la receta completa sin "Dónde comprar", "Receta de @autor" y **Guardar en mis recetas**. Sin sesión, ese botón lleva a iniciar sesión o crear cuenta y regresa a la receta; con sesión guarda una copia (como desde Buscar) y aparece "Ver mi copia". El dueño ve "Esta es tu receta". Un enlace anulado o una receta eliminada muestra "Este enlace ya no está disponible"; las copias ya guardadas se conservan.
+
 ### Crear y editar
 
 Un solo formulario para ambos casos.

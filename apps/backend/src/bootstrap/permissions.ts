@@ -17,6 +17,8 @@ export const ROLE_PERMISSIONS: Record<'public' | 'authenticated', readonly strin
     'plugin::users-permissions.auth.forgotPassword',
     'plugin::users-permissions.auth.resetPassword',
     'plugin::users-permissions.auth.refresh',
+    // A recipe shared by link opens without an account (recipes/share.ts).
+    'api::shared-recipe.shared-recipe.get',
   ],
   authenticated: [
     'plugin::users-permissions.auth.logout',
@@ -39,6 +41,11 @@ export const ROLE_PERMISSIONS: Record<'public' | 'authenticated', readonly strin
     'api::recipe.recipe.putImage',
     'api::recipe.recipe.removeImage',
     'api::recipe.recipe.copy',
+    'api::recipe.recipe.share',
+    'api::recipe.recipe.unshare',
+    // Also here: a request that carries a token is checked against this role.
+    'api::shared-recipe.shared-recipe.get',
+    'api::shared-recipe.shared-recipe.copy',
     'api::saved-recipe.saved-recipe.put',
     'api::saved-recipe.saved-recipe.remove',
     'api::saved-recipe.saved-recipe.check',
